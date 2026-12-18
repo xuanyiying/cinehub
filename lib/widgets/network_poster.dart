@@ -1,0 +1,48 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+
+class NetworkPoster extends StatelessWidget {
+  const NetworkPoster({
+    super.key,
+    required this.url,
+    this.fit = BoxFit.cover,
+    this.borderRadius = BorderRadius.zero,
+  });
+
+  final String? url;
+  final BoxFit fit;
+  final BorderRadius borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl = url?.trim();
+    Widget child;
+    if (imageUrl == null || imageUrl.isEmpty) {
+      child = _placeholder();
+    } else {
+      child = CachedNetworkImage(
+        imageUrl: imageUrl,
+        fit: fit,
+        fadeInDuration: const Duration(milliseconds: 180),
+        placeholder: (_, __) => _placeholder(),
+        errorWidget: (_, __, ___) =>
+            _placeholder(icon: Icons.broken_image_outlined),
+      );
+    }
+    return ClipRRect(borderRadius: borderRadius, child: child);
+  }
+
+  Widget _placeholder({IconData icon = Icons.movie_creation_outlined}) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF202838), Color(0xFF131821)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, color: Colors.white24, size: 34),
+    );
+  }
+}
