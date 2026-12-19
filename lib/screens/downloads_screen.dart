@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/source_config.dart';
 import '../models/video.dart';
+import '../services/hls_download_service.dart';
 import '../services/torrent_stream_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/empty_state.dart';
@@ -18,18 +19,26 @@ class DownloadsScreen extends StatefulWidget {
 
 class _DownloadsScreenState extends State<DownloadsScreen> {
   final TorrentStreamService _service = TorrentStreamService.instance;
+  final HlsDownloadService _hls = HlsDownloadService.instance;
 
   StreamSubscription<List<TorrentTaskInfo>>? _sub;
+  StreamSubscription<List<HlsTaskInfo>>? _hlsSub;
   List<TorrentTaskInfo> _tasks = const [];
+  List<HlsTaskInfo> _hlsTasks = const [];
   String _saveDir = '';
+  String _hlsSaveDir = '';
   bool _loading = true;
   String? _loadError;
-  bool _supported = true;
+  bool _torrentSupported = true;
+  bool _hlsSupported = true;
+
+  bool get _supported => _torrentSupported || _hlsSupported;
 
   @override
   void initState() {
     super.initState();
-    _supported = _service.isSupported;
+    _torrentSupported = _service.isSupported;
+    _hlsSupported = _hls.isSupported;
     if (!_supported) {
       _loading = false;
       return;
@@ -37,17 +46,27 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     _sub = _service.taskUpdates.listen((tasks) {
       if (mounted) setState(() => _tasks = tasks);
     });
+    _hlsSub = _hls.taskUpdates.listen((tasks) {
+      if (mounted) setState(() => _hlsTasks = tasks);
+    });
     _init();
   }
 
   Future<void> _init() async {
     try {
-      final dir = await _service.getSaveDir();
-      final tasks = await _service.loadTasks();
+      final futures = <Future<void>>[
+        if (_torrentSupported)
+          _service.getSaveDir().then((dir) => _saveDir = dir),
+        if (_torrentSupported)
+          _service.loadTasks().then((tasks) => _tasks = tasks),
+        if (_hlsSupported)
+          _hls.getSaveDir().then((dir) => _hlsSaveDir = dir),
+        if (_hlsSupported)
+          _hls.loadTasks().then((tasks) => _hlsTasks = tasks),
+      ];
+      await futures.wait;
       if (!mounted) return;
       setState(() {
-        _saveDir = dir;
-        _tasks = tasks;
         _loading = false;
         _loadError = null;
       });
@@ -62,19 +81,25 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _reload() async {
     try {
-      final dir = await _service.getSaveDir();
-      final tasks = await _service.loadTasks();
-      if (!mounted) return;
-      setState(() {
-        _saveDir = dir;
-        _tasks = tasks;
-      });
+      final futures = <Future<void>>[
+        if (_torrentSupported)
+          _service.getSaveDir().then((dir) => _saveDir = dir),
+        if (_torrentSupported)
+          _service.loadTasks().then((tasks) => _tasks = tasks),
+        if (_hlsSupported)
+          _hls.getSaveDir().then((dir) => _hlsSaveDir = dir),
+        if (_hlsSupported)
+          _hls.loadTasks().then((tasks) => _hlsTasks = tasks),
+      ];
+      await futures.wait;
+      if (mounted) setState(() {});
     } catch (_) {}
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _hlsSub?.cancel();
     super.dispose();
   }
 
@@ -99,50 +124,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     return '${value.toStringAsFixed(digits)} ${units[unit]}';
   }
 
-  String _stateLabel(TorrentTaskInfo task) {
-    if (task.error != null && task.state == 'error') {
-      return '出错：${task.error}';
-    }
-    if (task.isComplete) return task.isPaused ? '已完成 · 已暂停' : '已完成';
-    if (task.isPaused) return '已暂停';
-    switch (task.state) {
-      case 'fetchingMetadata':
-        return '正在获取种子信息…';
-      case 'downloading':
-        return '下载中';
-      case 'completed':
-        return '已完成';
-      case 'paused':
-        return '已暂停';
-      case 'closed':
-        return '已关闭';
-      case 'error':
-        return '出错';
-    }
-    return task.state;
-  }
-
-  String _detailLine(TorrentTaskInfo task, String percent) {
-    if (task.state == 'error' && task.error != null) return task.error!;
-    if (!task.metadataReady) {
-      return task.peerCount > 0
-          ? '正在连接节点并获取种子信息 · ${task.peerCount} 个节点'
-          : '正在连接节点并获取种子信息…';
-    }
-    final parts = <String>[
-      '$percent%',
-      '${_formatBytes(task.downloadedBytes)} / ${_formatBytes(task.totalBytes)}',
-    ];
-    if (!task.isPaused && task.downloadSpeed > 0) {
-      parts.add('↓ ${_formatBytes(task.downloadSpeed.round())}/s');
-    }
-    if (task.isComplete) {
-      if (task.fileCount != null) parts.add('${task.fileCount} 个文件');
-    } else {
-      parts.add('${task.peerCount} 个节点');
-    }
-    return parts.join(' · ');
-  }
+  // ---------- 添加任务 ----------
 
   Future<void> _showAddDialog() async {
     final ctrl = TextEditingController();
@@ -157,12 +139,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             Future<void> submit() async {
               final source = ctrl.text.trim();
               if (source.isEmpty) {
-                setDialogState(() => error = '请输入磁力链接或 .torrent 地址');
+                setDialogState(
+                  () => error = '请输入磁力链接、.torrent 地址或视频链接',
+                );
                 return;
               }
-              if (!TorrentStreamService.isTorrentSource(source)) {
+              final isTorrent = TorrentStreamService.isTorrentSource(source);
+              final isVideo =
+                  _hlsSupported && HlsDownloadService.isOnlineVideoUrl(source);
+              if (!isTorrent && !isVideo) {
                 setDialogState(
-                  () => error = '仅支持 magnet: 磁力链接、.torrent 地址或本地 .torrent 文件路径',
+                  () => error =
+                      '仅支持 magnet: 磁力链接、.torrent 地址或 m3u8/视频文件直链',
                 );
                 return;
               }
@@ -171,7 +159,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 error = null;
               });
               try {
-                await _service.addTask(source);
+                if (isTorrent) {
+                  await _service.addTask(source);
+                } else {
+                  await _hls.addTask(source, title: '');
+                }
                 if (ctx.mounted) Navigator.of(ctx).pop(true);
               } catch (e) {
                 if (ctx.mounted) {
@@ -185,14 +177,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
             return AlertDialog(
               backgroundColor: AppColors.surface,
-              title: const Text('添加种子任务', style: TextStyle(fontSize: 17)),
+              title: const Text('添加下载任务', style: TextStyle(fontSize: 17)),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      '支持 magnet: 磁力链接、http(s) .torrent 下载地址或本地 .torrent 文件路径',
+                      '支持 magnet: 磁力链接、.torrent 地址、m3u8 播放地址或视频文件直链',
                       style: TextStyle(
                         fontSize: 12.5,
                         height: 1.5,
@@ -207,7 +199,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       maxLines: 3,
                       style: const TextStyle(fontSize: 13.5),
                       decoration: InputDecoration(
-                        hintText: 'magnet:?xt=urn:btih:... 或 https://.../a.torrent',
+                        hintText: 'magnet:?xt=urn:btih:... 或 https://.../index.m3u8',
                         hintStyle: const TextStyle(fontSize: 12.5),
                         errorText: error,
                         errorMaxLines: 2,
@@ -244,14 +236,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: submitting ? null : () => Navigator.of(dialogContext).pop(false),
+                  onPressed: submitting
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(false),
                   child: const Text('取消'),
                 ),
                 FilledButton(
                   onPressed: submitting ? null : submit,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    foregroundColor: const Color(0xFF1B1300),
+                    backgroundColor: AppColors.accentFill,
+                    foregroundColor: AppColors.onAccent,
                   ),
                   child: const Text('添加'),
                 ),
@@ -270,8 +264,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
-  Future<void> _showSaveDirDialog() async {
-    final ctrl = TextEditingController(text: _saveDir);
+  // ---------- 保存目录 ----------
+
+  Future<void> _showSaveDirDialog({
+    required String title,
+    required String current,
+    required Future<void> Function(String path) onSave,
+  }) async {
+    final ctrl = TextEditingController(text: current);
     String? error;
     var saving = false;
 
@@ -286,7 +286,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 error = null;
               });
               try {
-                await _service.setSaveDir(ctrl.text.trim());
+                await onSave(ctrl.text.trim());
                 if (ctx.mounted) Navigator.of(ctx).pop(true);
               } catch (e) {
                 if (ctx.mounted) {
@@ -300,7 +300,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
             return AlertDialog(
               backgroundColor: AppColors.surface,
-              title: const Text('保存目录', style: TextStyle(fontSize: 17)),
+              title: Text(title, style: const TextStyle(fontSize: 17)),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -329,14 +329,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: saving ? null : () => Navigator.of(dialogContext).pop(false),
+                  onPressed: saving
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(false),
                   child: const Text('取消'),
                 ),
                 FilledButton(
                   onPressed: saving ? null : save,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    foregroundColor: const Color(0xFF1B1300),
+                    backgroundColor: AppColors.accentFill,
+                    foregroundColor: AppColors.onAccent,
                   ),
                   child: const Text('保存'),
                 ),
@@ -355,6 +357,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
+  // ---------- 种子任务操作 ----------
+
   Future<void> _togglePause(TorrentTaskInfo task) async {
     try {
       if (task.isPaused) {
@@ -370,7 +374,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
-  Future<void> _confirmDelete(TorrentTaskInfo task) async {
+  Future<void> _confirmDelete({
+    required String title,
+    required Future<void> Function(bool deleteFiles) onDelete,
+  }) async {
     var deleteFiles = false;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -385,7 +392,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '确定删除「${task.title}」吗？',
+                    '确定删除「$title」吗？',
                     style: const TextStyle(fontSize: 13.5, height: 1.5),
                   ),
                   const SizedBox(height: 6),
@@ -412,7 +419,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 FilledButton(
                   onPressed: () => Navigator.of(dialogContext).pop(true),
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.redAccent,
+                    backgroundColor: AppColors.danger,
                     foregroundColor: Colors.white,
                   ),
                   child: const Text('删除'),
@@ -425,7 +432,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
     if (confirmed != true) return;
     try {
-      await _service.removeTask(task.id, deleteFiles: deleteFiles);
+      await onDelete(deleteFiles);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('任务已删除')),
@@ -438,7 +445,45 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
-  Future<void> _playTask(TorrentTaskInfo task) async {
+  // ---------- 视频任务操作 ----------
+
+  Future<void> _toggleHlsPause(HlsTaskInfo task) async {
+    try {
+      if (task.isPaused) {
+        await _hls.resumeTask(task.id);
+      } else {
+        await _hls.pauseTask(task.id);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('操作失败：${_friendlyError(e)}')),
+      );
+    }
+  }
+
+  // ---------- 播放 ----------
+
+  Future<void> _pushPlayer(VideoDetail detail, String sourceId,
+      String sourceName) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlayerScreen(
+          source: SourceConfig(
+            id: sourceId,
+            name: sourceName,
+            type: SourceType.cms,
+            apiBase: '',
+          ),
+          detail: detail,
+          initialPlaySourceIndex: 0,
+          initialEpisodeIndex: 0,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _playTorrentTask(TorrentTaskInfo task) async {
     var dialogOpen = true;
     showDialog<void>(
       context: context,
@@ -491,21 +536,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ),
         ],
       );
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => PlayerScreen(
-            source: const SourceConfig(
-              id: 'torrent',
-              name: '本地种子流',
-              type: SourceType.cms,
-              apiBase: '',
-            ),
-            detail: detail,
-            initialPlaySourceIndex: 0,
-            initialEpisodeIndex: 0,
-          ),
-        ),
-      );
+      await _pushPlayer(detail, 'torrent', '本地种子流');
     } catch (e) {
       dismissLoading();
       if (!mounted) return;
@@ -515,7 +546,76 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
-  Widget _buildSaveDirCard() {
+  Future<void> _playHlsTask(HlsTaskInfo task) async {
+    var dialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        backgroundColor: AppColors.surface,
+        content: Row(
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: AppColors.accent,
+              ),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Text('正在准备播放…', style: TextStyle(fontSize: 14)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    void dismissLoading() {
+      if (dialogOpen && mounted) {
+        dialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+
+    try {
+      final path = await _hls.playbackPath(task.id);
+      dismissLoading();
+      if (!mounted) return;
+      final detail = VideoDetail(
+        item: VideoItem(
+          id: 'hls:${task.id}',
+          sourceId: 'video-download',
+          sourceName: '视频下载',
+          title: task.title,
+        ),
+        playSources: [
+          PlaySource(
+            name: '本地文件',
+            episodes: [
+              Episode(name: '本地播放', url: path),
+            ],
+          ),
+        ],
+      );
+      await _pushPlayer(detail, 'video-download', '视频下载');
+    } catch (e) {
+      dismissLoading();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('无法播放：${_friendlyError(e)}')),
+      );
+    }
+  }
+
+  // ---------- 卡片构建 ----------
+
+  Widget _buildSaveDirCard({
+    required String label,
+    required String dir,
+    required VoidCallback onChange,
+  }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -531,16 +631,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '保存目录',
-                  style: TextStyle(
+                Text(
+                  label,
+                  style: const TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _saveDir,
+                  dir,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5, color: Colors.white),
@@ -549,7 +649,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             ),
           ),
           TextButton(
-            onPressed: _showSaveDirDialog,
+            onPressed: onChange,
             style: TextButton.styleFrom(
               minimumSize: const Size(0, 32),
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -562,10 +662,19 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 
-  Widget _buildTaskCard(TorrentTaskInfo task) {
-    final hasError = task.state == 'error' && task.error != null;
-    final percent = (task.progress * 100).clamp(0, 100).toStringAsFixed(0);
-    final pausable = !task.isPaused && !task.isComplete;
+  Widget _buildTaskCard({
+    required String title,
+    required String stateLabel,
+    required bool hasError,
+    required bool isComplete,
+    required double progress,
+    required String detailLine,
+    required VoidCallback onPlay,
+    required VoidCallback onDelete,
+    VoidCallback? onPauseToggle,
+    bool isPaused = false,
+    IconData stateIcon = Icons.video_file_outlined,
+  }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 6, 16, 4),
       padding: const EdgeInsets.fromLTRB(14, 12, 8, 4),
@@ -589,9 +698,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    task.isComplete
+                    isComplete
                         ? Icons.check_circle_outline
-                        : Icons.video_file_outlined,
+                        : stateIcon,
                     color: AppColors.accent,
                     size: 23,
                   ),
@@ -602,7 +711,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        task.title,
+                        title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -613,13 +722,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        _stateLabel(task),
+                        stateLabel,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           color: hasError
-                              ? Colors.redAccent
+                              ? AppColors.danger
                               : AppColors.textSecondary,
                         ),
                       ),
@@ -635,12 +744,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(3),
               child: LinearProgressIndicator(
-                value: task.isComplete
-                    ? 1
-                    : (task.metadataReady ? task.progress : null),
+                value: isComplete ? 1 : (progress > 0 ? progress : null),
                 minHeight: 5,
                 backgroundColor: Colors.white12,
-                color: task.isComplete ? Colors.greenAccent : AppColors.accent,
+                color: isComplete ? Colors.greenAccent : AppColors.accent,
               ),
             ),
           ),
@@ -648,7 +755,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: Text(
-              _detailLine(task, percent),
+              detailLine,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -661,10 +768,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           Row(
             children: [
               FilledButton.icon(
-                onPressed: () => _playTask(task),
+                onPressed: onPlay,
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: const Color(0xFF1B1300),
+                  backgroundColor: AppColors.accentFill,
+                  foregroundColor: AppColors.onAccent,
                   minimumSize: const Size(0, 34),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   textStyle: const TextStyle(
@@ -676,22 +783,21 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 label: const Text('播放'),
               ),
               const Spacer(),
-              IconButton(
-                tooltip: task.isPaused ? '继续' : '暂停',
-                onPressed: (pausable || task.isPaused)
-                    ? () => _togglePause(task)
-                    : null,
-                icon: Icon(
-                  task.isPaused
-                      ? Icons.play_circle_outline
-                      : Icons.pause_circle_outline,
-                  size: 22,
-                  color: task.isPaused ? AppColors.accent : Colors.white70,
+              if (onPauseToggle != null)
+                IconButton(
+                  tooltip: isPaused ? '继续' : '暂停',
+                  onPressed: onPauseToggle,
+                  icon: Icon(
+                    isPaused
+                        ? Icons.play_circle_outline
+                        : Icons.pause_circle_outline,
+                    size: 22,
+                    color: isPaused ? AppColors.accent : Colors.white70,
+                  ),
                 ),
-              ),
               IconButton(
                 tooltip: '删除任务',
-                onPressed: () => _confirmDelete(task),
+                onPressed: onDelete,
                 icon: const Icon(
                   Icons.delete_outline,
                   size: 22,
@@ -705,14 +811,173 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 
+  Widget _buildTorrentCard(TorrentTaskInfo task) {
+    final hasError = task.state == 'error' && task.error != null;
+    final percent = (task.progress * 100).clamp(0, 100).toStringAsFixed(0);
+    final pausable = !task.isPaused && !task.isComplete;
+
+    String stateLabel;
+    if (hasError) {
+      stateLabel = '出错：${task.error}';
+    } else if (task.isComplete) {
+      stateLabel = task.isPaused ? '已完成 · 已暂停' : '已完成';
+    } else if (task.isPaused) {
+      stateLabel = '已暂停';
+    } else {
+      switch (task.state) {
+        case 'fetchingMetadata':
+          stateLabel = '正在获取种子信息…';
+          break;
+        case 'downloading':
+          stateLabel = '下载中';
+          break;
+        case 'completed':
+          stateLabel = '已完成';
+          break;
+        case 'paused':
+          stateLabel = '已暂停';
+          break;
+        case 'closed':
+          stateLabel = '已关闭';
+          break;
+        case 'error':
+          stateLabel = '出错';
+          break;
+        default:
+          stateLabel = task.state;
+      }
+    }
+
+    String detailLine;
+    if (hasError) {
+      detailLine = task.error!;
+    } else if (!task.metadataReady) {
+      detailLine = task.peerCount > 0
+          ? '正在连接节点并获取种子信息 · ${task.peerCount} 个节点'
+          : '正在连接节点并获取种子信息…';
+    } else {
+      final parts = <String>[
+        '$percent%',
+        '${_formatBytes(task.downloadedBytes)} / ${_formatBytes(task.totalBytes)}',
+      ];
+      if (!task.isPaused && task.downloadSpeed > 0) {
+        parts.add('↓ ${_formatBytes(task.downloadSpeed.round())}/s');
+      }
+      if (task.isComplete) {
+        if (task.fileCount != null) parts.add('${task.fileCount} 个文件');
+      } else {
+        parts.add('${task.peerCount} 个节点');
+      }
+      detailLine = parts.join(' · ');
+    }
+
+    return _buildTaskCard(
+      title: task.title,
+      stateLabel: stateLabel,
+      hasError: hasError,
+      isComplete: task.isComplete,
+      progress: task.metadataReady ? task.progress : 0,
+      detailLine: detailLine,
+      onPlay: () => _playTorrentTask(task),
+      onDelete: () => _confirmDelete(
+        title: task.title,
+        onDelete: (deleteFiles) =>
+            _service.removeTask(task.id, deleteFiles: deleteFiles),
+      ),
+      onPauseToggle: (pausable || task.isPaused)
+          ? () => _togglePause(task)
+          : null,
+      isPaused: task.isPaused,
+      stateIcon: Icons.movie_outlined,
+    );
+  }
+
+  Widget _buildHlsCard(HlsTaskInfo task) {
+    final hasError = task.state == 'error' && task.error != null;
+    final percent = (task.progress * 100).clamp(0, 100).toStringAsFixed(0);
+
+    String stateLabel;
+    if (hasError) {
+      stateLabel = '出错：${task.error}';
+    } else if (task.isComplete) {
+      stateLabel = '已完成';
+    } else if (task.isPaused) {
+      stateLabel = '已暂停';
+    } else if (task.isHls && task.segmentsTotal == 0) {
+      stateLabel = '正在解析视频地址…';
+    } else {
+      stateLabel = '下载中';
+    }
+
+    String detailLine;
+    if (hasError) {
+      detailLine = task.error!;
+    } else if (task.isComplete) {
+      detailLine = task.isHls && task.segmentsTotal > 0
+          ? '共 ${task.segmentsTotal} 个分片 · ${_formatBytes(task.downloadedBytes)}'
+          : _formatBytes(task.downloadedBytes);
+    } else if (task.isHls) {
+      detailLine = task.segmentsTotal > 0
+          ? '$percent% · ${task.segmentsDone}/${task.segmentsTotal} 个分片 · ${_formatBytes(task.downloadedBytes)}'
+          : '正在解析视频地址…';
+    } else {
+      final parts = <String>['$percent%'];
+      if (task.totalBytes != null && task.totalBytes! > 0) {
+        parts.add(
+          '${_formatBytes(task.downloadedBytes)} / ${_formatBytes(task.totalBytes!)}',
+        );
+      } else {
+        parts.add(_formatBytes(task.downloadedBytes));
+      }
+      if (task.downloadSpeed > 0) {
+        parts.add('↓ ${_formatBytes(task.downloadSpeed.round())}/s');
+      }
+      detailLine = parts.join(' · ');
+    }
+
+    return _buildTaskCard(
+      title: task.title,
+      stateLabel: stateLabel,
+      hasError: hasError,
+      isComplete: task.isComplete,
+      progress: task.progress,
+      detailLine: detailLine,
+      onPlay: () => _playHlsTask(task),
+      onDelete: () => _confirmDelete(
+        title: task.title,
+        onDelete: (deleteFiles) =>
+            _hls.removeTask(task.id, deleteFiles: deleteFiles),
+      ),
+      onPauseToggle: (!task.isPaused && !task.isComplete) || task.isPaused
+          ? () => _toggleHlsPause(task)
+          : null,
+      isPaused: task.isPaused,
+      stateIcon: Icons.cloud_download_outlined,
+    );
+  }
+
+  Widget _buildSectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+
   Widget _buildUnsupported() {
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
       children: const [
         EmptyState(
           icon: Icons.cloud_off_outlined,
-          title: '当前平台不支持种子下载',
-          subtitle: '浏览器无法运行本地种子引擎，请使用桌面端或移动端（Android / iOS / Windows / macOS / Linux）',
+          title: '当前平台不支持下载',
+          subtitle: '浏览器无法运行本地下载引擎，请使用桌面端或移动端（Android / iOS / Windows / macOS / Linux）',
         ),
       ],
     );
@@ -743,8 +1008,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               FilledButton(
                 onPressed: _init,
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: const Color(0xFF1B1300),
+                  backgroundColor: AppColors.accentFill,
+                  foregroundColor: AppColors.onAccent,
                 ),
                 child: const Text('重试'),
               ),
@@ -759,29 +1024,54 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         padding: const EdgeInsets.only(bottom: 28),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          _buildSaveDirCard(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 10, 16, 2),
-            child: Text(
-              '下载任务',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+          if (_torrentSupported)
+            _buildSaveDirCard(
+              label: '种子保存目录',
+              dir: _saveDir,
+              onChange: () => _showSaveDirDialog(
+                title: '种子保存目录',
+                current: _saveDir,
+                onSave: (path) => _service.setSaveDir(path),
               ),
             ),
-          ),
-          if (_tasks.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32),
-              child: EmptyState(
-                icon: Icons.download_outlined,
-                title: '还没有种子任务',
-                subtitle: '点击右上角 + 添加磁力链接或 .torrent 地址\n播放种子资源时也会自动登记到这里',
+          if (_hlsSupported)
+            _buildSaveDirCard(
+              label: '视频保存目录',
+              dir: _hlsSaveDir,
+              onChange: () => _showSaveDirDialog(
+                title: '视频保存目录',
+                current: _hlsSaveDir,
+                onSave: (path) => _hls.setSaveDir(path),
               ),
-            )
-          else
-            ..._tasks.map(_buildTaskCard),
+            ),
+          if (_torrentSupported) ...[
+            _buildSectionTitle('种子任务'),
+            if (_tasks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: EmptyState(
+                  icon: Icons.download_outlined,
+                  title: '还没有种子任务',
+                  subtitle: '点击右上角 + 添加磁力链接或 .torrent 地址\n播放磁力资源时也会自动登记到这里',
+                ),
+              )
+            else
+              ..._tasks.map(_buildTorrentCard),
+          ],
+          if (_hlsSupported) ...[
+            _buildSectionTitle('视频任务'),
+            if (_hlsTasks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: EmptyState(
+                  icon: Icons.download_outlined,
+                  title: '还没有视频任务',
+                  subtitle: '在详情页点击下载按钮，或点击右上角 +\n添加 m3u8 播放地址 / 视频文件直链',
+                ),
+              )
+            else
+              ..._hlsTasks.map(_buildHlsCard),
+          ],
         ],
       ),
     );
@@ -791,17 +1081,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('种子下载'),
+        title: const Text('下载管理'),
         actions: [
           if (_supported)
             IconButton(
-              tooltip: '保存目录',
-              onPressed: _showSaveDirDialog,
-              icon: const Icon(Icons.folder_outlined),
-            ),
-          if (_supported)
-            IconButton(
-              tooltip: '添加种子',
+              tooltip: '添加下载',
               onPressed: _showAddDialog,
               icon: const Icon(Icons.add),
             ),

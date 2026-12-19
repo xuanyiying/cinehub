@@ -1,6 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 class NetworkPoster extends StatelessWidget {
   const NetworkPoster({
     super.key,
@@ -36,13 +38,13 @@ class NetworkPoster extends StatelessWidget {
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [Color(0xFF202838), Color(0xFF131821)],
+          colors: [AppColors.surfaceHigh, AppColors.surface],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
       ),
       alignment: Alignment.center,
-      child: Icon(icon, color: Colors.white24, size: 34),
+      child: Icon(icon, color: AppColors.textTertiary, size: 34),
     );
   }
 }

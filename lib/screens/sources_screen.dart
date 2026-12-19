@@ -182,8 +182,8 @@ class SourcesScreen extends StatelessWidget {
                           fontSize: 12.5,
                           height: 1.4,
                           color: testResult!.startsWith('连接成功')
-                              ? const Color(0xFF6BE6A8)
-                              : const Color(0xFFFF8A80),
+                              ? AppColors.success
+                              : AppColors.danger,
                         ),
                       ),
                     ],
@@ -198,8 +198,8 @@ class SourcesScreen extends StatelessWidget {
                 FilledButton(
                   onPressed: save,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    foregroundColor: const Color(0xFF1B1300),
+                    backgroundColor: AppColors.accentFill,
+                    foregroundColor: AppColors.onAccent,
                   ),
                   child: const Text('保存'),
                 ),
@@ -272,7 +272,7 @@ class SourcesScreen extends StatelessWidget {
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFCF4A46),
+              backgroundColor: AppColors.danger,
               foregroundColor: Colors.white,
             ),
             child: const Text('删除'),
@@ -315,8 +315,8 @@ class SourcesScreen extends StatelessWidget {
               action: FilledButton(
                 onPressed: () => _showSourceDialog(context),
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: const Color(0xFF1B1300),
+                  backgroundColor: AppColors.accentFill,
+                  foregroundColor: AppColors.onAccent,
                 ),
                 child: const Text('添加片源'),
               ),

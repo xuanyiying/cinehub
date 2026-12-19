@@ -31,6 +31,8 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+
   late final Player _player;
   late final VideoController _controller;
   late final AppState _app;
@@ -47,8 +49,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _error;
   bool _buffering = true;
   String? _statusText;
+  Timer? _errorDebounce;
+  Duration _positionAtError = Duration.zero;
+
+  double _rate = 1.0;
+  bool _playing = false;
+  bool _seeking = false;
+  Duration _seekPreview = Duration.zero;
 
   StreamSubscription<bool>? _bufferingSub;
+  StreamSubscription<bool>? _playingSub;
   StreamSubscription<bool>? _completedSub;
   StreamSubscription<String>? _errorSub;
   StreamSubscription<Duration>? _positionSub;
@@ -88,11 +98,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _bufferingSub = _player.stream.buffering.listen((value) {
       if (mounted) setState(() => _buffering = value);
     });
+    _playingSub = _player.stream.playing.listen((value) {
+      if (mounted) setState(() => _playing = value);
+    });
     _errorSub = _player.stream.error.listen((message) {
-      if (mounted) setState(() => _error = message);
+      _scheduleError(message);
     });
     _positionSub = _player.stream.position.listen((position) {
       _position = position;
+      if (_error != null && position > _positionAtError) {
+        // 播放位置重新前进，说明 mpv 已自动恢复，清除误报的错误遮罩
+        setState(() => _error = null);
+      }
       final now = DateTime.now().millisecondsSinceEpoch;
       if (now - _lastSaveAt > 5000) {
         _lastSaveAt = now;
@@ -127,6 +144,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return _episodeIndex + 1 < ps.episodes.length;
   }
 
+  // mpv 会把可自动恢复的网络抖动（如 tcp 超时后重连）也以 error 级日志发出，
+  // 这里延迟确认：2 秒后若播放位置仍在前进则视为瞬时错误，不展示"播放失败"
+  void _scheduleError(String message) {
+    final seq = _openSeq;
+    _positionAtError = _position;
+    _errorDebounce?.cancel();
+    _errorDebounce = Timer(const Duration(seconds: 2), () {
+      if (!mounted || seq != _openSeq) return;
+      if (_position > _positionAtError) return;
+      setState(() => _error = message);
+    });
+  }
+
   Future<void> _openCurrent() async {
     final episode = _currentEpisode;
     if (episode == null) {
@@ -134,6 +164,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     final seq = ++_openSeq;
+    _errorDebounce?.cancel();
+    _positionAtError = Duration.zero;
     await _torrentSub?.cancel();
     _torrentSub = null;
     setState(() {
@@ -146,28 +178,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       var url = episode.url;
       if (TorrentStreamService.isTorrentSource(url)) {
-        setState(() => _statusText = '正在解析种子…');
-        final handle = await TorrentStreamService.instance.resolve(
-          url,
-          onProgress: (status) {
-            if (!mounted || seq != _openSeq) return;
-            setState(() => _statusText = _describeTorrentStatus(status));
-          },
-        );
-        if (!mounted || seq != _openSeq) return;
-        url = handle.url;
-        setState(() {
-          _statusText = '种子资源缓冲中…';
-        });
-        _torrentSub = handle.updates.listen((status) {
-          if (!mounted || seq != _openSeq) return;
-          final done = status.isComplete || status.progress >= 0.999;
-          setState(
-            () => _statusText = done ? null : _describeTorrentStatus(status),
-          );
-        });
+        final streamUrl = await _prepareTorrent(url, seq);
+        if (streamUrl == null || !mounted || seq != _openSeq) return;
+        url = streamUrl;
       }
       await _player.open(Media(url), play: true);
+      await _player.setRate(_rate);
       if (_resumeMs > 0) {
         final seekTo = _resumeMs;
         _resumeMs = 0;
@@ -183,6 +199,129 @@ class _PlayerScreenState extends State<PlayerScreen> {
         });
       }
     }
+  }
+
+  /// 磁力资源准备：已完成的任务直接本地播放；否则让用户选择
+  /// 「边下边播」或「先下载后播放」。返回本地可播放地址；返回 null
+  /// 表示用户取消（此时会关闭播放页）或已切换播放目标。
+  Future<String?> _prepareTorrent(String url, int seq) async {
+    final service = TorrentStreamService.instance;
+    final source = url.trim();
+    try {
+      final tasks = await service.loadTasks();
+      final completed = tasks
+          .where((t) => t.source == source && t.isComplete)
+          .toList();
+      if (completed.isNotEmpty) {
+        return await _finishTorrentPrepare(service, completed.first.id, seq);
+      }
+    } catch (_) {}
+
+    final mode = await _showTorrentModeDialog();
+    if (!mounted || seq != _openSeq) return null;
+    if (mode == null) {
+      Navigator.of(context).maybePop();
+      return null;
+    }
+    if (mode == 'stream') {
+      setState(() => _statusText = '正在解析种子…');
+      final handle = await service.resolve(
+        source,
+        onProgress: (status) {
+          if (!mounted || seq != _openSeq) return;
+          setState(() => _statusText = _describeTorrentStatus(status));
+        },
+      );
+      if (!mounted || seq != _openSeq) return null;
+      _attachTorrentUpdates(handle, seq);
+      return handle.url;
+    }
+
+    // 先下载后播放：加入任务并等待完成，避免流式播放卡顿
+    final info = await service.addTask(source);
+    if (info.isComplete) {
+      return await _finishTorrentPrepare(service, info.id, seq);
+    }
+    while (true) {
+      if (!mounted || seq != _openSeq) return null;
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      final tasks = await service.loadTasks();
+      final current = tasks.where((t) => t.id == info.id).toList();
+      if (current.isEmpty) {
+        throw Exception('下载任务已被删除');
+      }
+      final task = current.first;
+      if (task.state == 'error' && task.error != null) {
+        throw Exception(task.error!);
+      }
+      if (task.isComplete) break;
+      final percent = (task.progress * 100).clamp(0, 100).toStringAsFixed(0);
+      if (mounted && seq == _openSeq) {
+        setState(
+          () => _statusText = '正在下载（$percent%）…完成后自动播放',
+        );
+      }
+    }
+    return await _finishTorrentPrepare(service, info.id, seq);
+  }
+
+  Future<String> _finishTorrentPrepare(
+    TorrentStreamService service,
+    String taskId,
+    int seq,
+  ) async {
+    if (mounted && seq == _openSeq) {
+      setState(() => _statusText = '正在准备播放…');
+    }
+    final handle = await service.openTask(taskId);
+    if (!mounted || seq != _openSeq) return handle.url;
+    _attachTorrentUpdates(handle, seq);
+    return handle.url;
+  }
+
+  void _attachTorrentUpdates(TorrentPlaybackHandle handle, int seq) {
+    _torrentSub = handle.updates.listen((status) {
+      if (!mounted || seq != _openSeq) return;
+      final done = status.isComplete || status.progress >= 0.999;
+      setState(
+        () => _statusText = done ? null : _describeTorrentStatus(status),
+      );
+    });
+  }
+
+  Future<String?> _showTorrentModeDialog() {
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('选择播放方式', style: TextStyle(fontSize: 17)),
+          content: const Text(
+            '磁力资源支持边下边播，也可以先下载完成后再播放，避免播放卡顿。',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.5,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(null),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('download'),
+              child: const Text('先下载后播放'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop('stream'),
+              child: const Text('边下边播'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   String _describeTorrentStatus(TorrentPlaybackStatus status) {
@@ -317,11 +456,103 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  Future<void> _seekTo(Duration position) async {
+    var target = position;
+    if (target < Duration.zero) target = Duration.zero;
+    if (_duration > Duration.zero && target > _duration) target = _duration;
+    if (!mounted) return;
+    setState(() {
+      _seeking = false;
+      _position = target;
+    });
+    await _player.seek(target);
+  }
+
+  Future<void> _seekRelative(double seconds) {
+    return _seekTo(
+      _position + Duration(milliseconds: (seconds * 1000).round()),
+    );
+  }
+
+  Future<void> _setRate(double rate) async {
+    if (!mounted) return;
+    setState(() => _rate = rate);
+    await _player.setRate(rate);
+  }
+
+  void _showSpeedSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    '倍速播放',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final rate in _speedOptions)
+                      SelectablePill(
+                        label: '${rate}x',
+                        selected: rate == _rate,
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _setRate(rate);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final h = d.inHours;
+    final m = two(d.inMinutes % 60);
+    final s = two(d.inSeconds % 60);
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
+  double get _sliderMax {
+    return _duration.inMilliseconds > 0
+        ? _duration.inMilliseconds.toDouble()
+        : 1.0;
+  }
+
+  double get _sliderValue {
+    final pos = _seeking ? _seekPreview : _position;
+    return pos.inMilliseconds.toDouble().clamp(0.0, _sliderMax);
+  }
+
   @override
   void dispose() {
     _saveProgress();
     _openSeq++;
+    _errorDebounce?.cancel();
     _bufferingSub?.cancel();
+    _playingSub?.cancel();
     _completedSub?.cancel();
     _errorSub?.cancel();
     _positionSub?.cancel();
@@ -410,10 +641,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       const SizedBox(height: 18),
                       FilledButton.icon(
                         onPressed: _openCurrent,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: const Color(0xFF1B1300),
-                        ),
                         icon: const Icon(Icons.refresh),
                         label: const Text('重试'),
                       ),
@@ -493,6 +720,129 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           onPressed: () =>
                               _switchTo(_playSourceIndex, _episodeIndex + 1),
                         ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: [Color(0xB3000000), Colors.transparent],
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 16, 8, 2),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            _formatDuration(_seeking ? _seekPreview : _position),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.white70,
+                            ),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: _sliderValue,
+                              max: _sliderMax,
+                              activeColor: AppColors.accent,
+                              inactiveColor: Colors.white24,
+                              onChanged: _duration > Duration.zero
+                                  ? (v) => setState(() {
+                                      _seeking = true;
+                                      _seekPreview =
+                                          Duration(milliseconds: v.round());
+                                    })
+                                  : null,
+                              onChangeEnd: _duration > Duration.zero
+                                  ? (v) => _seekTo(
+                                      Duration(milliseconds: v.round()))
+                                  : null,
+                            ),
+                          ),
+                          Text(
+                            _formatDuration(_duration),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          IconButton(
+                            tooltip: _playing ? '暂停' : '播放',
+                            iconSize: 30,
+                            icon: Icon(
+                              _playing
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                            ),
+                            onPressed: () {
+                              if (_playing) {
+                                _player.pause();
+                              } else {
+                                _player.play();
+                              }
+                            },
+                          ),
+                          IconButton(
+                            tooltip: '后退 30 秒',
+                            icon: const Icon(
+                              Icons.replay_30,
+                              color: Colors.white,
+                            ),
+                            onPressed:
+                                _duration > Duration.zero || _position > Duration.zero
+                                    ? () => _seekRelative(-30)
+                                    : null,
+                          ),
+                          IconButton(
+                            tooltip: '快进 30 秒',
+                            icon: const Icon(
+                              Icons.forward_30,
+                              color: Colors.white,
+                            ),
+                            onPressed:
+                                _duration > Duration.zero || _position > Duration.zero
+                                    ? () => _seekRelative(30)
+                                    : null,
+                          ),
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: _showSpeedSheet,
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            icon: const Icon(Icons.speed_rounded, size: 20),
+                            label: Text(
+                              '${_rate}x',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

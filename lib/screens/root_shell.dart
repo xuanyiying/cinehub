@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_theme.dart';
 import 'category_screen.dart';
 import 'favorites_screen.dart';
 import 'home_screen.dart';
@@ -37,31 +36,27 @@ class _RootShellState extends State<RootShell> {
           return Scaffold(
             body: IndexedStack(index: _index, children: _pages),
             bottomNavigationBar: NavigationBar(
-              height: 64,
-              backgroundColor: AppColors.surface,
-              surfaceTintColor: Colors.transparent,
-              indicatorColor: AppColors.accent.withValues(alpha: 0.18),
               selectedIndex: _index,
               onDestinationSelected: _select,
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home, color: AppColors.accent),
+                  selectedIcon: Icon(Icons.home),
                   label: '首页',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.category_outlined),
-                  selectedIcon: Icon(Icons.category, color: AppColors.accent),
+                  selectedIcon: Icon(Icons.category),
                   label: '分类',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.favorite_border),
-                  selectedIcon: Icon(Icons.favorite, color: AppColors.accent),
+                  selectedIcon: Icon(Icons.favorite),
                   label: '收藏',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.person_outline),
-                  selectedIcon: Icon(Icons.person, color: AppColors.accent),
+                  selectedIcon: Icon(Icons.person),
                   label: '我的',
                 ),
               ],
@@ -73,23 +68,9 @@ class _RootShellState extends State<RootShell> {
           body: Row(
             children: [
               NavigationRail(
-                backgroundColor: AppColors.surface,
                 selectedIndex: _index,
                 onDestinationSelected: _select,
                 labelType: NavigationRailLabelType.all,
-                indicatorColor: AppColors.accent.withValues(alpha: 0.18),
-                selectedIconTheme: const IconThemeData(color: AppColors.accent),
-                unselectedIconTheme:
-                    const IconThemeData(color: Colors.white60),
-                selectedLabelTextStyle: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.accent,
-                ),
-                unselectedLabelTextStyle: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.white60,
-                ),
                 destinations: const [
                   NavigationRailDestination(
                     icon: Icon(Icons.home_outlined),

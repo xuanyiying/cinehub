@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video.dart';
+import '../services/hls_download_service.dart';
+import '../services/torrent_stream_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/empty_state.dart';
@@ -107,6 +109,48 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  String _friendlyError(Object error) {
+    return error
+        .toString()
+        .replaceFirst(RegExp(r'^[A-Za-z]+(Exception|Error):\s*'), '')
+        .replaceFirst(RegExp(r'^Unsupported operation:\s*'), '')
+        .trim();
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 1)),
+    );
+  }
+
+  Future<void> _downloadCurrentEpisode() async {
+    final detail = _detail;
+    if (detail == null) return;
+    final playSources = detail.playSources;
+    if (playSources.isEmpty) return;
+    final ps = playSources[_playSourceIndex.clamp(0, playSources.length - 1)];
+    final episodes = ps.episodes;
+    if (episodes.isEmpty) return;
+    final episode = episodes[_episodeIndex.clamp(0, episodes.length - 1)];
+    final url = episode.url;
+    try {
+      if (TorrentStreamService.isTorrentSource(url)) {
+        final info = await TorrentStreamService.instance.addTask(url);
+        _toast(info.isComplete ? '资源已下载完成，可在下载管理中播放' : '已加入下载任务');
+      } else if (HlsDownloadService.isOnlineVideoUrl(url) &&
+          HlsDownloadService.instance.isSupported) {
+        await HlsDownloadService.instance
+            .addTask(url, title: '${detail.item.title} ${episode.name}');
+        _toast('已加入下载任务');
+      } else {
+        _toast('该集暂不支持下载');
+      }
+    } catch (e) {
+      _toast('添加下载失败：${_friendlyError(e)}');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -181,10 +225,6 @@ class _DetailScreenState extends State<DetailScreen> {
           subtitle: _error,
           action: FilledButton(
             onPressed: _load,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: const Color(0xFF1B1300),
-            ),
             child: const Text('重试'),
           ),
         ),
@@ -235,7 +275,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 onPressed: () => _toggleFavorite(app, item),
                 icon: Icon(
                   favorite ? Icons.favorite : Icons.favorite_border,
-                  color: favorite ? const Color(0xFFFF5A6E) : Colors.white70,
+                  color: favorite ? AppColors.danger : Colors.white70,
                 ),
               ),
             ],
@@ -347,23 +387,36 @@ class _DetailScreenState extends State<DetailScreen> {
           SizedBox(
             width: double.infinity,
             height: 50,
-            child: FilledButton.icon(
-              onPressed: () => _play(app),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: const Color(0xFF1B1300),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => _play(app),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                    label: Text(
+                      '立即播放 · ${episodes[safeEpIndex].name}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              icon: const Icon(Icons.play_arrow_rounded, size: 24),
-              label: Text(
-                '立即播放 · ${episodes[safeEpIndex].name}',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 50,
+                  height: 50,
+                  child: Tooltip(
+                    message: '下载当前集',
+                    child: OutlinedButton(
+                      onPressed: _downloadCurrentEpisode,
+                      child: const Icon(Icons.download_outlined, size: 22),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ],

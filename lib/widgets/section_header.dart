@@ -20,10 +20,10 @@ class SectionHeader extends StatelessWidget {
       children: [
         Container(
           width: 4,
-          height: 18,
-          decoration: BoxDecoration(
+          height: 20,
+          decoration: const BoxDecoration(
             color: AppColors.accent,
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: BorderRadius.all(Radius.circular(2)),
           ),
         ),
         const SizedBox(width: 8),

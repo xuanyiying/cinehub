@@ -8,6 +8,7 @@ import '../models/video.dart';
 import '../services/source_exception.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../widgets/brand_logo.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/network_poster.dart';
 import '../widgets/section_header.dart';
@@ -287,10 +288,6 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
           subtitle: '前往片源管理启用内置片源，或添加自定义 CMS 接口片源',
           action: FilledButton(
             onPressed: _openSources,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: const Color(0xFF1B1300),
-            ),
             child: const Text('管理片源'),
           ),
         ),
@@ -305,7 +302,14 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('CineHub'),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            BrandLogo(size: 26),
+            SizedBox(width: 9),
+            Text('CineHub', style: AppTextStyles.titleLarge),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: '搜索',
@@ -331,10 +335,6 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
         subtitle: _error,
         action: FilledButton(
           onPressed: () => _load(source),
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.accent,
-            foregroundColor: const Color(0xFF1B1300),
-          ),
           child: const Text('重试'),
         ),
       );
@@ -554,15 +554,15 @@ class _FeaturedBanner extends StatelessWidget {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: AppColors.accent,
-                              borderRadius: BorderRadius.circular(6),
+                              color: AppColors.accentFill,
+                              borderRadius: BorderRadius.circular(AppRadius.xs),
                             ),
                             child: Text(
                               '评分 ${item.score!}',
                               style: const TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFF1B1300),
+                                color: AppColors.onAccent,
                               ),
                             ),
                           ),

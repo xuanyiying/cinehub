@@ -151,10 +151,6 @@ class _PagedVideoGridState extends State<PagedVideoGrid> {
         subtitle: _error,
         action: FilledButton(
           onPressed: _loadFirst,
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.accent,
-            foregroundColor: const Color(0xFF1B1300),
-          ),
           child: const Text('重试'),
         ),
       );
@@ -199,9 +195,6 @@ class _PagedVideoGridState extends State<PagedVideoGrid> {
                   ? Center(
                       child: TextButton(
                         onPressed: _loadMore,
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.accent,
-                        ),
                         child: const Text('加载更多失败，点击重试'),
                       ),
                     )

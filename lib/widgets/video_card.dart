@@ -42,12 +42,12 @@ class VideoCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: Stack(
+            child:         Stack(
               fit: StackFit.expand,
               children: [
                 NetworkPoster(
                   url: item.poster,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
                 if (item.score != null && item.score!.isNotEmpty)
                   Positioned(
@@ -60,7 +60,7 @@ class VideoCard extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.68),
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
                       ),
                       child: Text(
                         item.score!,
@@ -83,7 +83,7 @@ class VideoCard extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.68),
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
                       ),
                       child: Text(
                         item.remarks!,
@@ -99,15 +99,22 @@ class VideoCard extends StatelessWidget {
                   Positioned(
                     top: 4,
                     left: 4,
-                    child: Material(
-                      color: Colors.black.withValues(alpha: 0.62),
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: onRemove,
-                        child: const Padding(
-                          padding: EdgeInsets.all(5),
-                          child: Icon(Icons.close, size: 15, color: Colors.white),
+                    child: Tooltip(
+                      message: '移除收藏',
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.62),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: onRemove,
+                          child: const Padding(
+                            padding: EdgeInsets.all(7),
+                            child: Icon(
+                              Icons.close,
+                              size: 17,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
                       ),
                     ),

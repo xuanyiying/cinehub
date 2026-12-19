@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/history.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../widgets/brand_logo.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/network_poster.dart';
 import '../services/torrent_stream_service.dart';
@@ -29,7 +30,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('清空播放历史', style: TextStyle(fontSize: 17)),
+        title: const Text('清空播放历史'),
         content: const Text('确定要清空全部播放历史吗？此操作不可恢复。'),
         actions: [
           TextButton(
@@ -38,10 +39,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: const Color(0xFF1B1300),
-            ),
             child: const Text('清空'),
           ),
         ],
@@ -59,9 +56,9 @@ class _ProfileScreenState extends State<ProfileScreen>
         backgroundColor: AppColors.surface,
         title: const Row(
           children: [
-            Icon(Icons.movie_filter, color: AppColors.accent),
-            SizedBox(width: 8),
-            Text('CineHub', style: TextStyle(fontSize: 18)),
+            BrandLogo(size: 26),
+            SizedBox(width: 10),
+            Text('关于 CineHub', style: AppTextStyles.titleMedium),
           ],
         ),
         content: const SingleChildScrollView(
@@ -110,26 +107,14 @@ class _ProfileScreenState extends State<ProfileScreen>
               gradient: const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xFF222B3D), Color(0xFF151A24)],
+                colors: [Color(0xFF1E1C3C), Color(0xFF10121B)],
               ),
             ),
-            child: Row(
+            child: const Row(
               children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(
-                    Icons.movie_filter_rounded,
-                    color: Color(0xFF1B1300),
-                    size: 30,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                const Expanded(
+                BrandLogo(size: 52),
+                SizedBox(width: 14),
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -233,11 +218,12 @@ class _ProfileScreenState extends State<ProfileScreen>
           const SizedBox(height: 8),
           const Divider(height: 1),
           ListTile(
-            leading: const Icon(Icons.download_outlined, color: AppColors.accent),
-            title: const Text('种子下载', style: TextStyle(fontSize: 15)),
+            leading:
+                const Icon(Icons.download_outlined, color: AppColors.accent),
+            title: const Text('下载管理', style: TextStyle(fontSize: 15)),
             subtitle: Text(
               TorrentStreamService.instance.isSupported
-                  ? '磁力链接 / .torrent 下载与播放'
+                  ? '种子任务 / 在线视频下载与播放'
                   : '当前平台不支持',
               style: const TextStyle(
                 fontSize: 12,

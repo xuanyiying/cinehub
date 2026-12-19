@@ -92,21 +92,22 @@ void main() {
     await tearDown(tester);
   });
 
-  testWidgets('「我的」页可进入种子下载管理', (tester) async {
+  testWidgets('「我的」页可进入下载管理', (tester) async {
     final state = await buildState(
       initialPrefs: {
         // 避免测试环境中触发真实的 path_provider 平台调用
         'cinehub.torrent_save_dir.v1': Directory.systemTemp.path,
+        'cinehub.hls_save_dir.v1': Directory.systemTemp.path,
       },
     );
     await pumpApp(tester, state);
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('种子下载'));
+    await tester.tap(find.text('下载管理'));
     await tester.pumpAndSettle();
 
-    expect(find.text('保存目录'), findsOneWidget);
+    expect(find.text('种子保存目录'), findsOneWidget);
     expect(find.text('还没有种子任务'), findsOneWidget);
 
     await tearDown(tester);

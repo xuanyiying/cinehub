@@ -76,31 +76,39 @@ class _SearchScreenState extends State<SearchScreen> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: TextField(
-          controller: _controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          onSubmitted: _submit,
-          style: const TextStyle(fontSize: 15, color: Colors.white),
-          decoration: InputDecoration(
-            hintText: '搜索电影、剧集、短片…',
-            hintStyle: const TextStyle(color: Colors.white38, fontSize: 15),
-            border: InputBorder.none,
-            isDense: true,
-            suffixIcon: _controller.text.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.close, size: 18, color: Colors.white54),
-                    onPressed: () => setState(() => _controller.clear()),
-                  ),
+        title: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: TextField(
+            controller: _controller,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onSubmitted: _submit,
+            style: const TextStyle(fontSize: 15, color: Colors.white),
+            decoration: InputDecoration(
+              hintText: '搜索电影、剧集、短片…',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              border: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+                borderSide: BorderSide.none,
+              ),
+              suffixIcon: _controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '清空输入',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => setState(() => _controller.clear()),
+                    ),
+            ),
+            onChanged: (_) => setState(() {}),
           ),
-          onChanged: (_) => setState(() {}),
         ),
         actions: [
-          TextButton(
-            onPressed: _searching ? null : () => _submit(),
-            style: TextButton.styleFrom(foregroundColor: AppColors.accent),
-            child: const Text('搜索'),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton(
+              onPressed: _searching ? null : () => _submit(),
+              child: const Text('搜索'),
+            ),
           ),
         ],
       ),

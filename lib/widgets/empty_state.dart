@@ -26,7 +26,11 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: compact ? 40 : 56, color: Colors.white24),
+            Icon(
+              icon,
+              size: compact ? 40 : 56,
+              color: AppColors.accent.withValues(alpha: 0.7),
+            ),
             SizedBox(height: compact ? 8 : 14),
             Text(
               title,
