@@ -1,0 +1,98 @@
+name: Build Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: |
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+            build/app/outputs/flutter-apk/app-x86_64-release.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package portable zip
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath cinehub-windows-x64-${{ github.ref_name }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: cinehub-windows-x64-*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS (universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Package zip
+        run: |
+          cd build/macos/Build/Products/Release
+          zip -r -q "$GITHUB_WORKSPACE/cinehub-macos-universal-${{ github.ref_name }}.zip" cinehub.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: cinehub-macos-universal-*.zip
+          if-no-files-found: error
+
+  ios:
+    name: iOS (unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Package Payload zip
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/cinehub.app
+          zip -r -q "$GITHUB_WORKSPACE/cinehub-ios-unsigned-${{ github.ref_name }}.zip" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: cinehub-ios-unsigned-*.zip
+          if-no-files-found: error
