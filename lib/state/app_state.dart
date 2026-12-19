@@ -57,11 +57,38 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// 随版本新增的内置源；老用户通过一次性迁移标记自动追加，删除后不再回填。
+  static const List<SourceConfig> _builtinSources = [
+    SourceConfig.dyttSource,
+    SourceConfig.xiaopianSource,
+    SourceConfig.ffzySource,
+    SourceConfig.zy360Source,
+  ];
+
+  /// 迁移标记 key 与历史存储保持一致：去掉 builtin- 前缀（dytt / xiaopian / …）。
+  static String _builtinMigrationKey(String id) =>
+      id.replaceFirst('builtin-', '');
+
   Future<void> init() async {
     _sources = _storage.loadSources();
+    _sources =
+        _sources.where((s) => s.id != 'builtin-demo' && s.type.name != 'demo').toList();
     if (_sources.isEmpty) {
-      _sources = [SourceConfig.demoSource];
+      _sources = List.of(_builtinSources);
       await _storage.saveSources(_sources);
+    }
+    for (final source in _builtinSources) {
+      final key = _builtinMigrationKey(source.id);
+      final migrated = _storage.loadBuiltinMigrated(key);
+      if (_sources.isNotEmpty &&
+          !_sources.any((s) => s.id == source.id) &&
+          !migrated) {
+        _sources = [..._sources, source];
+        await _storage.saveSources(_sources);
+      }
+      if (!migrated) {
+        await _storage.saveBuiltinMigrated(key);
+      }
     }
     _favorites = _storage.loadFavorites();
     _history = _storage.loadHistory();

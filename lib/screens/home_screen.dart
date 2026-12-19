@@ -209,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
                   (s) => ListTile(
                     enabled: s.enabled,
                     leading: Icon(
-                      s.isDemo ? Icons.movie_filter_outlined : Icons.rss_feed,
+                      Icons.rss_feed,
                       color: s.enabled ? AppColors.accent : Colors.white24,
                     ),
                     title: Text(
@@ -221,7 +221,7 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
                       ),
                     ),
                     subtitle: Text(
-                      s.isDemo ? '内置开放版权片库' : s.apiBase,
+                      s.apiBase,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -459,10 +459,8 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          source.isDemo
-                              ? Icons.movie_filter_outlined
-                              : Icons.rss_feed,
+                        const Icon(
+                          Icons.rss_feed,
                           size: 16,
                           color: AppColors.accent,
                         ),

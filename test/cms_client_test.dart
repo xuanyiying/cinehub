@@ -137,4 +137,73 @@ void main() {
       throwsA(isA<SourceException>()),
     );
   });
+
+  test('内置 CMS 源：ac=class 返回 videolist 结构时正确解析分类与列表', () async {
+    // 非凡 / 360 等采集站的 ac=class 实际返回 videolist 结构，无独立类型列表。
+    final responses = [
+      // ac=class 请求 → 返回 videolist 结构
+      http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'code': 1,
+          'page': 1,
+          'pagecount': 4984,
+          'total': 99676,
+          'list': [
+            {'vod_id': 1, 'vod_name': 'A', 'type_id': 6, 'type_name': '喜剧片'},
+            {'vod_id': 2, 'vod_name': 'B', 'type_id': 30, 'type_name': '日韩动漫'},
+            {'vod_id': 3, 'vod_name': 'C', 'type_id': 6, 'type_name': '喜剧片'},
+          ],
+        })),
+        200,
+      ),
+      // 分类列表请求（ac=videolist&t=6）→ 返回对应条目
+      http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'code': 1,
+          'page': 1,
+          'pagecount': 12,
+          'total': 234,
+          'list': [
+            {
+              'vod_id': 1,
+              'vod_name': '某部喜剧',
+              'type_id': 6,
+              'type_name': '喜剧片',
+              'vod_pic': 'https://img.example.com/a.jpg',
+              'vod_remarks': '更新至10集',
+            },
+          ],
+        })),
+        200,
+      ),
+    ];
+    late Uri captured;
+    final client = CmsClient(
+      client: MockClient((request) async {
+        captured = request.url;
+        return captured.queryParameters['ac'] == 'class'
+            ? responses[0]
+            : responses[1];
+      }),
+    );
+
+    final cats = await client.fetchCategories(SourceConfig.ffzySource);
+    expect(captured.host, 'api.ffzyapi.com');
+    expect(captured.path, '/api.php/provide/vod/');
+    expect(cats.map((e) => e.name), ['喜剧片', '日韩动漫']);
+    expect(cats.first.sourceId, 'builtin-ffzy');
+
+    final page = await client.fetchList(
+      SourceConfig.ffzySource,
+      categoryId: '6',
+    );
+    expect(captured.queryParameters['t'], '6');
+    expect(page.items.single.title, '某部喜剧');
+    expect(page.items.single.remarks, '更新至10集');
+    expect(page.pageCount, 12);
+
+    await client.fetchList(SourceConfig.zy360Source);
+    expect(captured.host, '360zy.com');
+    expect(captured.path, '/api.php/provide/vod/');
+  });
 }

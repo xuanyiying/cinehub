@@ -342,8 +342,9 @@ class SourcesScreen extends StatelessWidget {
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '支持任意兼容苹果CMS V10 的 JSON 接口（/api.php/provide/vod/）。'
-                          '添加后可参与首页浏览、分类筛选与聚合搜索。请仅添加你有权访问和使用的资源。',
+                          '内置「电影天堂」「小片网」站点源与「非凡资源」「360资源」采集接口可直接使用，'
+                          '支持在线播放与磁力下载；也可添加兼容苹果CMS V10 的 JSON 接口（/api.php/provide/vod/）。'
+                          '采集接口域名可能随时间更换，失效时可在片源管理中编辑接口地址。请仅添加你有权访问和使用的资源。',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.5,
@@ -373,9 +374,10 @@ class SourcesScreen extends StatelessWidget {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Icon(
-                              source.isDemo
-                                  ? Icons.movie_filter_outlined
-                                  : Icons.rss_feed,
+                              switch (source.type) {
+                                SourceType.html => Icons.language,
+                                SourceType.cms => Icons.rss_feed,
+                              },
                               color: AppColors.accent,
                               size: 22,
                             ),
@@ -423,9 +425,7 @@ class SourcesScreen extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  source.isDemo
-                                      ? '开放版权演示影片（Blender 开放电影与示例短片）'
-                                      : source.apiBase,
+                                  source.apiBase,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -434,8 +434,7 @@ class SourcesScreen extends StatelessWidget {
                                   ),
                                 ),
                                 if (source.note != null &&
-                                    source.note!.isNotEmpty &&
-                                    !source.isDemo) ...[
+                                    source.note!.isNotEmpty) ...[
                                   const SizedBox(height: 2),
                                   Text(
                                     source.note!,
@@ -476,11 +475,10 @@ class SourcesScreen extends StatelessWidget {
                                 value: 'test',
                                 child: Text('测试连接'),
                               ),
-                              if (!source.isDemo)
-                                const PopupMenuItem(
-                                  value: 'edit',
-                                  child: Text('编辑'),
-                                ),
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('编辑'),
+                              ),
                               const PopupMenuItem(
                                 value: 'delete',
                                 child: Text('删除'),

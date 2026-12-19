@@ -105,4 +105,10 @@ class StorageService {
     if (id == null) return _prefs.remove(_kPreferredSource);
     return _prefs.setString(_kPreferredSource, id);
   }
+
+  bool loadBuiltinMigrated(String name) =>
+      _prefs.getBool('cinehub.builtin_$name.v1') ?? false;
+
+  Future<void> saveBuiltinMigrated(String name) =>
+      _prefs.setBool('cinehub.builtin_$name.v1', true);
 }

@@ -12,6 +12,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   provider: ^6.1.2
   http: ^1.2.2
+  html: ^0.15.6
+  fast_gbk: ^1.0.0
   shared_preferences: ^2.3.2
   cached_network_image: ^3.4.1
   media_kit: ^1.1.11

@@ -1,18 +1,20 @@
 import '../models/source_config.dart';
 import '../models/video.dart';
 import 'cms_client.dart';
-import 'demo_source.dart';
+import 'dytt_client.dart';
 
 class SourceRepository {
-  SourceRepository({CmsClient? cms, DemoSource demo = const DemoSource()})
-      : _cms = cms ?? CmsClient(),
-        _demo = demo;
+  SourceRepository({
+    CmsClient? cms,
+    DyttClient? dytt,
+  })  : _cms = cms ?? CmsClient(),
+        _dytt = dytt ?? DyttClient();
 
   final CmsClient _cms;
-  final DemoSource _demo;
+  final DyttClient _dytt;
 
   Future<List<VideoCategory>> categories(SourceConfig source) {
-    if (source.isDemo) return Future.value(DemoSource.categories);
+    if (source.isHtml) return _dytt.fetchCategories(source);
     return _cms.fetchCategories(source);
   }
 
@@ -22,9 +24,12 @@ class SourceRepository {
     String? categoryId,
     String? keyword,
   }) {
-    if (source.isDemo) {
-      return Future.value(
-        _demo.fetchPage(page: page, categoryId: categoryId, keyword: keyword),
+    if (source.isHtml) {
+      return _dytt.fetchList(
+        source,
+        page: page,
+        categoryId: categoryId,
+        keyword: keyword,
       );
     }
     return _cms.fetchList(
@@ -36,7 +41,7 @@ class SourceRepository {
   }
 
   Future<VideoDetail> detail(SourceConfig source, String id) {
-    if (source.isDemo) return Future.value(_demo.fetchDetail(id));
+    if (source.isHtml) return _dytt.fetchDetail(source, id);
     return _cms.fetchDetail(source, id);
   }
 }

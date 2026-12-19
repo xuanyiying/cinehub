@@ -89,7 +89,8 @@ class CmsClient {
         if (raw is! Map) continue;
         final id = _str(raw['type_id'] ?? raw['id']);
         final name = _str(raw['type_name'] ?? raw['name']);
-        if (id != null && name != null) {
+        // 部分站点（非凡/360 等）ac=class 实际返回 videolist 行，需按 type_id 去重。
+        if (id != null && name != null && !result.any((c) => c.id == id)) {
           result.add(VideoCategory(id: id, name: name, sourceId: source.id));
         }
       }

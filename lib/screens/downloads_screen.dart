@@ -494,7 +494,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => PlayerScreen(
-            source: SourceConfig.demoSource,
+            source: const SourceConfig(
+              id: 'torrent',
+              name: '本地种子流',
+              type: SourceType.cms,
+              apiBase: '',
+            ),
             detail: detail,
             initialPlaySourceIndex: 0,
             initialEpisodeIndex: 0,
