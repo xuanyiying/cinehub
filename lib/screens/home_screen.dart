@@ -140,6 +140,7 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
         _featured = featured;
       });
       _startBannerTimer();
+      unawaited(_fillPosters(source, sections, featured));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -147,6 +148,36 @@ class _HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMi
         _error = e.toString();
       });
     }
+  }
+
+  /// 列表页通常不含海报，首屏先展示文字，随后异步从详情页补全并局部刷新。
+  Future<void> _fillPosters(
+    SourceConfig source,
+    List<_HomeSection> sections,
+    List<VideoItem> featured,
+  ) async {
+    final app = context.read<AppState>();
+    final candidates = <VideoItem>[
+      for (final section in sections) ...section.items,
+    ];
+    final posters = await app.loadPosters(source, candidates);
+    if (posters.isEmpty || !mounted || _loadedSourceId != source.id) return;
+    VideoItem applyPoster(VideoItem item) {
+      final url = posters[item.id];
+      if (url == null || url.isEmpty) return item;
+      return item.copyWith(poster: url);
+    }
+
+    setState(() {
+      _sections = [
+        for (final section in sections)
+          _HomeSection(
+            category: section.category,
+            items: [for (final item in section.items) applyPoster(item)],
+          ),
+      ];
+      _featured = [for (final item in featured) applyPoster(item)];
+    });
   }
 
   void _openSources() {

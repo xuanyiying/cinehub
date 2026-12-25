@@ -21,6 +21,8 @@ Future<void> resumeTorrentTask(String id) async {}
 
 Future<void> removeTorrentTask(String id, {bool deleteFiles = false}) async {}
 
+Future<void> retryTorrentTask(String id) async {}
+
 Future<TorrentPlaybackHandle> openTorrentTask(String id) {
   throw UnsupportedError(_unsupportedMessage);
 }

@@ -52,6 +52,22 @@ class VideoItem {
 
   String get key => '$sourceId:$id';
 
+  VideoItem copyWith({String? poster}) => VideoItem(
+        id: id,
+        sourceId: sourceId,
+        sourceName: sourceName,
+        title: title,
+        poster: poster ?? this.poster,
+        remarks: remarks,
+        year: year,
+        area: area,
+        typeName: typeName,
+        actor: actor,
+        director: director,
+        description: description,
+        score: score,
+      );
+
   String get metaLine {
     final parts = <String>[
       if (year != null && year!.isNotEmpty) year!,

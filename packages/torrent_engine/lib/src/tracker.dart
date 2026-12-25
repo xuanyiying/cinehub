@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -39,6 +40,16 @@ class TrackerResponse {
   final int? seeders;
   final int? leechers;
 }
+
+/// 公共 Tracker 兜底列表：许多电影站的磁力链接不含 `tr=` 参数，
+/// 缺少这些节点会导致无法发现 peer、元数据一直超时。
+const List<String> defaultTrackers = [
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker-udp.gbitt.info:80/announce',
+  'udp://tracker.internetwarriors.net:1337/announce',
+  'http://tracker.qu.ax:6969/announce',
+];
 
 /// HTTP(S) + UDP（BEP 15）Tracker 客户端。
 class TrackerClient {
@@ -157,11 +168,11 @@ class TrackerClient {
     final failure = decoded['failure reason'];
     if (failure is Uint8List) {
       throw TorrentException(
-        'Tracker 返回失败：${String.fromCharCodes(failure)}',
+        'Tracker 返回失败：${utf8.decode(failure, allowMalformed: true)}',
       );
     }
     final peers = _parsePeers(decoded['peers']);
-    final peers6 = _parsePeers(decoded['peers6']);
+    final peers6 = _parsePeers(decoded['peers6'], ipv6: true);
     final merged = <PeerAddress>[];
     final seen = <String>{};
     for (final p in [...peers, ...peers6]) {
@@ -190,7 +201,7 @@ class TrackerClient {
     final udpPort = uri.hasPort ? uri.port : 80;
     RawDatagramSocket? socket;
     StreamSubscription<RawSocketEvent>? subscription;
-    final responses = StreamController<Uint8List>.broadcast(sync: true);
+    final responses = StreamController<Datagram>.broadcast(sync: true);
     try {
       var address = InternetAddress.tryParse(host);
       if (address == null) {
@@ -209,7 +220,7 @@ class TrackerClient {
           if (event == RawSocketEvent.read) {
             final datagram = socket?.receive();
             if (datagram != null && !responses.isClosed) {
-              responses.add(datagram.data);
+              responses.add(datagram);
             }
           }
         },
@@ -224,8 +235,14 @@ class TrackerClient {
       writeUint64(connectReq, 0, 0x41727101980);
       writeUint32(connectReq, 8, 0);
       writeUint32(connectReq, 12, connectTx);
-      final connectResp =
-          await _udpExchange(socket, address, udpPort, connectReq, responses);
+      final connectResp = await _udpExchange(
+        socket,
+        address,
+        udpPort,
+        connectReq,
+        responses,
+        connectTx,
+      );
       if (connectResp.length < 16) {
         throw const TorrentException('UDP Tracker connect 响应过短');
       }
@@ -260,7 +277,14 @@ class TrackerClient {
       writeUint32(req, 88, random.nextInt(0x7fffffff));
       writeUint32(req, 92, numWant <= 0 ? 0xffffffff : numWant);
       writeUint16(req, 96, port);
-      final resp = await _udpExchange(socket, address, udpPort, req, responses);
+      final resp = await _udpExchange(
+        socket,
+        address,
+        udpPort,
+        req,
+        responses,
+        announceTx,
+      );
       if (resp.length < 20) {
         throw const TorrentException('UDP Tracker announce 响应过短');
       }
@@ -302,16 +326,32 @@ class TrackerClient {
     InternetAddress address,
     int port,
     Uint8List request,
-    StreamController<Uint8List> responses,
+    StreamController<Datagram> responses,
+    int transactionId,
   ) async {
-    final future = responses.stream.first.timeout(const Duration(seconds: 8));
-    socket.send(request, address, port);
-    return future;
+    // 只接受来自目标 Tracker 且 transactionId 匹配的响应，并做有限重试。
+    final matching = responses.stream.where(
+      (d) =>
+          d.port == port &&
+          d.address.address == address.address &&
+          d.data.length >= 8 &&
+          readUint32(d.data, 4) == transactionId,
+    );
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final future = matching.first.timeout(const Duration(seconds: 3));
+      socket.send(request, address, port);
+      try {
+        return (await future).data;
+      } on TimeoutException {
+        if (attempt == 1) rethrow;
+      }
+    }
+    throw const TorrentException('UDP Tracker 请求超时');
   }
 
-  List<PeerAddress> _parsePeers(Object? raw) {
+  List<PeerAddress> _parsePeers(Object? raw, {bool ipv6 = false}) {
     if (raw == null) return const [];
-    if (raw is Uint8List) return _parseCompactPeers(raw, ipv6: false);
+    if (raw is Uint8List) return _parseCompactPeers(raw, ipv6: ipv6);
     if (raw is List) {
       final result = <PeerAddress>[];
       for (final item in raw) {
@@ -320,7 +360,7 @@ class TrackerClient {
         final port = _intOf(item['port']);
         String? host;
         if (hostRaw is Uint8List) {
-          host = String.fromCharCodes(hostRaw);
+          host = utf8.decode(hostRaw, allowMalformed: true);
         } else if (hostRaw is String) {
           host = hostRaw;
         }

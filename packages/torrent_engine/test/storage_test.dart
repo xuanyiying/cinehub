@@ -88,6 +88,20 @@ void main() {
       await storage.close();
     });
 
+    test('writes out-of-order blocks without append corruption', () async {
+      final storage = FileTorrentStorage(tempDir.path);
+      await storage.open(metadata);
+
+      final high = Uint8List.fromList(all.sublist(20000, 21000));
+      final low = Uint8List.fromList(all.sublist(0, 1000));
+      await storage.write(20000, high);
+      await storage.write(0, low);
+
+      expect(await storage.read(20000, 1000), equals(high));
+      expect(await storage.read(0, 1000), equals(low));
+      await storage.close();
+    });
+
     test('full write then read equals original data', () async {
       final storage = FileTorrentStorage(tempDir.path);
       await storage.open(metadata);

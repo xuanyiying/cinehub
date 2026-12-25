@@ -76,7 +76,8 @@ class TorrentSession {
     TrackerClient? trackerClient,
     this.displayName,
     List<PeerAddress> initialPeers = const [],
-  })  : _trackers = _dedupeTrackers(trackers),
+    bool includeDefaultTrackers = true,
+  })  : _trackers = _dedupeTrackers(trackers, includeDefaultTrackers),
         _storageBuilder = storageBuilder,
         _trackerClient = trackerClient ?? TrackerClient() {
     for (final peer in initialPeers) {
@@ -106,7 +107,8 @@ class TorrentSession {
   final Map<PeerConnection, _PeerState> _peerStates = {};
   final Map<String, PeerAddress> _knownPeers = {};
   final Set<String> _connectingKeys = {};
-  final Set<String> _bannedPeers = {};
+  final Map<String, DateTime> _bannedPeers = {};
+  int _trackerIntervalSeconds = 30;
   final StreamController<TorrentSnapshot> _updates =
       StreamController<TorrentSnapshot>.broadcast();
   final Completer<void> _metadataCompleter = Completer<void>();
@@ -120,6 +122,7 @@ class TorrentSession {
 
   Timer? _trackerTimer;
   Timer? _speedTimer;
+  DateTime _lastAnnounceAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastSpeedSampleAt = DateTime.now();
   int _downloadSampleBytes = 0;
   int _uploadSampleBytes = 0;
@@ -134,6 +137,7 @@ class TorrentSession {
   // BEP 9 元数据获取暂存
   final Map<int, Uint8List> _metaPieces = {};
   final Set<String> _metaRequested = {};
+  int? _metadataTotalSize;
   DateTime _lastMetaRequestAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   // ---------- 构造 ----------
@@ -147,6 +151,7 @@ class TorrentSession {
     String? displayName,
     List<String> extraTrackers = const [],
     List<PeerAddress> initialPeers = const [],
+    bool includeDefaultTrackers = true,
   }) async {
     final metadata = TorrentMetadata.fromInfoBytes(infoBytes);
     final session = TorrentSession._(
@@ -157,6 +162,7 @@ class TorrentSession {
       trackerClient: trackerClient,
       displayName: displayName ?? metadata.name,
       initialPeers: initialPeers,
+      includeDefaultTrackers: includeDefaultTrackers,
     );
     session._metadata = metadata;
     session._completed = Bitfield(metadata.pieceCount);
@@ -174,6 +180,7 @@ class TorrentSession {
     TrackerClient? trackerClient,
     List<String> extraTrackers = const [],
     List<PeerAddress> initialPeers = const [],
+    bool includeDefaultTrackers = true,
   }) {
     final session = TorrentSession._(
       infoHash: magnet.infoHash,
@@ -183,14 +190,21 @@ class TorrentSession {
       trackerClient: trackerClient,
       displayName: magnet.displayName,
       initialPeers: initialPeers,
+      includeDefaultTrackers: includeDefaultTrackers,
     );
     session._state = TorrentState.fetchingMetadata;
     return session;
   }
 
-  static List<String> _dedupeTrackers(List<String> trackers) {
+  static List<String> _dedupeTrackers(
+    List<String> trackers,
+    bool includeDefaultTrackers,
+  ) {
     final out = <String>[];
-    for (final raw in trackers) {
+    for (final raw in [
+      ...trackers,
+      if (includeDefaultTrackers) ...defaultTrackers,
+    ]) {
       final t = raw.trim();
       if (t.isEmpty || out.contains(t)) continue;
       final lower = t.toLowerCase();
@@ -339,9 +353,12 @@ class TorrentSession {
 
   void _startTimers() {
     _trackerTimer?.cancel();
-    _trackerTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _trackerTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (_paused || _closed) return;
-      _announceAll('');
+      if (DateTime.now().difference(_lastAnnounceAt).inSeconds >=
+          _trackerIntervalSeconds) {
+        _announceAll('');
+      }
     });
     _speedTimer?.cancel();
     _lastSpeedSampleAt = DateTime.now();
@@ -367,9 +384,20 @@ class TorrentSession {
       _lastSpeedSampleAt = now;
     }
 
+    // 临时封禁的 peer 定期解封，避免偶发网络抖动导致永久失去节点。
+    if (_bannedPeers.isNotEmpty) {
+      _bannedPeers.removeWhere(
+        (_, bannedAt) =>
+            now.difference(bannedAt) > const Duration(seconds: 90),
+      );
+    }
+    if (_connections.isEmpty && _knownPeers.isNotEmpty) {
+      _connectPendingPeers();
+    }
+
     if (_metadata == null && !_paused) {
       if (_metaRequested.isEmpty ||
-          now.difference(_lastMetaRequestAt) > const Duration(seconds: 8)) {
+          now.difference(_lastMetaRequestAt) > const Duration(seconds: 5)) {
         _metaRequested.clear();
         for (final st in _peerStates.values) {
           _maybeRequestMetadata(st);
@@ -405,10 +433,12 @@ class TorrentSession {
 
   void _announceAll(String event) {
     if (_closed || _paused) return;
+    _lastAnnounceAt = DateTime.now();
     final meta = _metadata;
+    // 元数据未就绪时不能使用 left=0（会被 Tracker 误判为做种者而少返回节点）。
     final left = meta == null
-        ? 0
-        : math.max(0, meta.totalLength - _completedBytes);
+        ? 1
+        : math.max(1, meta.totalLength - _completedBytes);
     for (final url in _trackers) {
       unawaited(_announceOne(url, event, left));
     }
@@ -427,6 +457,8 @@ class TorrentSession {
         event: event,
       );
       if (_closed || _paused) return;
+      _trackerIntervalSeconds =
+          response.intervalSeconds.clamp(20, 1800).toInt();
       for (final peer in response.peers) {
         if (_knownPeers.length >= 200) break;
         _knownPeers.putIfAbsent(peer.key, () => peer);
@@ -446,7 +478,7 @@ class TorrentSession {
       final key = entry.key;
       if (_connections.containsKey(key) ||
           _connectingKeys.contains(key) ||
-          _bannedPeers.contains(key)) {
+          _bannedPeers.containsKey(key)) {
         continue;
       }
       unawaited(_connectTo(entry.value));
@@ -486,7 +518,9 @@ class TorrentSession {
     } catch (_) {
       _connectingKeys.remove(key);
       _peerStates.remove(conn);
-      _bannedPeers.add(key);
+      if (!_closed && !_paused) {
+        _bannedPeers[key] = DateTime.now();
+      }
       await conn.close();
       return;
     }
@@ -588,10 +622,10 @@ class TorrentSession {
     final st = _peerStates[conn];
     if (st == null) return;
     st.lastDataAt = DateTime.now();
-    _downloadedRaw += block.length;
     final work = _activePieces[index];
     if (work == null || !identical(work.owner, st)) return;
     if (!work.markBlock(begin, block)) return;
+    _downloadedRaw += block.length;
     st.requestedBlocks.remove(begin ~/ _blockSize);
     if (work.complete) {
       unawaited(_finalizePiece(work));
@@ -630,7 +664,9 @@ class TorrentSession {
       _maybeRequestMetadata(st);
       return;
     }
-    if (extId == _ourUtMetadataId) {
+    // ut_metadata 的消息 ID 由对方在扩展握手中声明，不能假定固定为 1。
+    final remoteId = st.conn.remoteExtensions['ut_metadata'];
+    if (remoteId != null && extId == remoteId) {
       _handleUtMetadataMessage(payload);
     }
   }
@@ -640,10 +676,13 @@ class TorrentSession {
   void _maybeRequestMetadata(_PeerState st) {
     if (_metadata != null || _closed) return;
     final remoteId = st.conn.remoteExtensions['ut_metadata'];
-    final total = st.conn.remoteMetadataSize;
     if (remoteId == null || remoteId <= 0) return;
-    if (total == null || total <= 0 || total > _maxMetadataSize) return;
-    final pieceCount = (total + _metadataPieceSize - 1) ~/ _metadataPieceSize;
+    final total = _metadataTotalSize ?? st.conn.remoteMetadataSize;
+    if (total != null && total > _maxMetadataSize) return;
+    // 部分客户端扩展握手不携带 metadata_size，可先请求第 0 片获取真实大小。
+    final pieceCount = (total == null || total <= 0)
+        ? 1
+        : (total + _metadataPieceSize - 1) ~/ _metadataPieceSize;
     for (var i = 0; i < pieceCount; i++) {
       if (_metaPieces.containsKey(i)) continue;
       final key = '${st.conn.address.key}:$i';
@@ -678,7 +717,14 @@ class TorrentSession {
     final data = Uint8List.sublistView(payload, slice.end);
     if (data.length != expected) return;
     _metaPieces[piece] = Uint8List.fromList(data);
-    if (_metaPieces.length < count) return;
+    _metadataTotalSize ??= total;
+    if (_metaPieces.length < count) {
+      // 若首片是在没有 metadata_size 的情况下请求的，补齐其余分片。
+      for (final st in _peerStates.values) {
+        _maybeRequestMetadata(st);
+      }
+      return;
+    }
     final infoBytes = Uint8List(total);
     for (var i = 0; i < count; i++) {
       final chunk = _metaPieces[i];

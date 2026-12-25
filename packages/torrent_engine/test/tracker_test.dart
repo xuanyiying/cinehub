@@ -83,6 +83,37 @@ void main() {
       }
     });
 
+    test('parses compact IPv6 peers6', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        final peers6 = Uint8List(18);
+        peers6.setRange(0, 16, InternetAddress('2001:db8::1').rawAddress);
+        peers6[16] = 0x1a;
+        peers6[17] = 0xe1; // 6881
+        request.response.add(bencodeEncode({
+          'interval': 60,
+          'peers': Uint8List(0),
+          'peers6': peers6,
+        }));
+        await request.response.close();
+      });
+      final client = TrackerClient();
+      try {
+        final response = await client.announce(
+          'http://127.0.0.1:${server.port}/announce',
+          infoHash: infoHash,
+          peerId: peerId,
+        );
+        expect(
+          response.peers,
+          contains(const PeerAddress('2001:db8::1', 6881)),
+        );
+      } finally {
+        client.close();
+        await server.close(force: true);
+      }
+    });
+
     test('throws on non-200 status', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
@@ -154,6 +185,50 @@ void main() {
       }
     });
 
+    test('ignores UDP responses with mismatched transaction id', () async {
+      final server = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((event) {
+        if (event != RawSocketEvent.read) return;
+        final datagram = server.receive();
+        if (datagram == null) return;
+        final data = datagram.data;
+        if (data.length == 16) {
+          final tx = readUint32(data, 12);
+          final bogus = Uint8List(16);
+          writeUint32(bogus, 0, 0);
+          writeUint32(bogus, 4, tx ^ 0x1234);
+          writeUint64(bogus, 8, 0x1122334455667788);
+          server.send(bogus, datagram.address, datagram.port);
+
+          final resp = Uint8List(16);
+          writeUint32(resp, 0, 0);
+          writeUint32(resp, 4, tx);
+          writeUint64(resp, 8, 0x1122334455667788);
+          server.send(resp, datagram.address, datagram.port);
+        } else if (data.length == 98) {
+          final tx = readUint32(data, 12);
+          final resp = Uint8List(20);
+          writeUint32(resp, 0, 1);
+          writeUint32(resp, 4, tx);
+          writeUint32(resp, 8, 60);
+          server.send(resp, datagram.address, datagram.port);
+        }
+      });
+      final client = TrackerClient();
+      try {
+        final response = await client.announce(
+          'udp://127.0.0.1:${server.port}/announce',
+          infoHash: infoHash,
+          peerId: peerId,
+        );
+        expect(response.intervalSeconds, 60);
+        expect(response.peers, isEmpty);
+      } finally {
+        client.close();
+        server.close();
+      }
+    });
+
     test('times out when no response', () async {
       final server = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
       final client = TrackerClient();
@@ -172,5 +247,31 @@ void main() {
         server.close();
       }
     }, timeout: const Timeout(Duration(seconds: 20)));
+  });
+
+  group('Default trackers', () {
+    final magnet = MagnetLink.tryParse(
+      'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
+    )!;
+    final peerId = Uint8List.fromList('-TEST01-123456789012'.codeUnits);
+
+    test('adds public trackers to bare magnet links', () {
+      final session = TorrentSession.createFromMagnet(
+        magnet,
+        peerId: peerId,
+        storageBuilder: (_) => MemoryTorrentStorage(),
+      );
+      expect(session.trackers, containsAll(defaultTrackers));
+    });
+
+    test('can disable default trackers', () {
+      final session = TorrentSession.createFromMagnet(
+        magnet,
+        peerId: peerId,
+        storageBuilder: (_) => MemoryTorrentStorage(),
+        includeDefaultTrackers: false,
+      );
+      expect(session.trackers, isEmpty);
+    });
   });
 }

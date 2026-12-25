@@ -24,11 +24,12 @@ class NetworkPoster extends StatelessWidget {
     } else {
       child = CachedNetworkImage(
         imageUrl: imageUrl,
+        httpHeaders: _headersFor(imageUrl),
+        memCacheWidth: 600,
         fit: fit,
         fadeInDuration: const Duration(milliseconds: 180),
         placeholder: (_, __) => _placeholder(),
-        errorWidget: (_, __, ___) =>
-            _placeholder(icon: Icons.broken_image_outlined),
+        errorWidget: (_, __, ___) => _placeholder(),
       );
     }
     return ClipRRect(borderRadius: borderRadius, child: child);
@@ -46,5 +47,17 @@ class NetworkPoster extends StatelessWidget {
       alignment: Alignment.center,
       child: Icon(icon, color: AppColors.textTertiary, size: 34),
     );
+  }
+
+  static Map<String, String> _headersFor(String url) {
+    final headers = <String, String>{
+      'User-Agent':
+          'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
+    };
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.hasAuthority) {
+      headers['Referer'] = '${uri.scheme}://${uri.authority}/';
+    }
+    return headers;
   }
 }

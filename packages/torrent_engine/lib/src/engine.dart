@@ -14,11 +14,13 @@ class TorrentEngine {
     this.peerIdPrefix = '-CH0001-',
     this.downloadRoot,
     this.extraTrackers = const [],
+    this.includeDefaultTrackers = true,
   });
 
   final String peerIdPrefix;
   final String? downloadRoot;
   final List<String> extraTrackers;
+  final bool includeDefaultTrackers;
 
   /// 打开种子来源并返回会话（默认自动开始）。
   ///
@@ -92,6 +94,7 @@ class TorrentEngine {
                 _sessionDirectory(meta.infoHashHex, downloadRoot),
               ),
       extraTrackers: extraTrackers,
+      includeDefaultTrackers: includeDefaultTrackers,
     );
     if (autoStart) await session.start();
     return session;
@@ -114,6 +117,7 @@ class TorrentEngine {
                 _sessionDirectory(meta.infoHashHex, downloadRoot),
               ),
       extraTrackers: extraTrackers,
+      includeDefaultTrackers: includeDefaultTrackers,
     );
     if (autoStart) await session.start();
     return session;
@@ -133,6 +137,7 @@ class TorrentEngine {
       final request = await client.getUrl(Uri.parse(url)).timeout(
             const Duration(seconds: 10),
           );
+      request.headers.set(HttpHeaders.userAgentHeader, 'CineHub-Torrent/1.0');
       final response = await request.close().timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
         throw TorrentException('下载种子文件失败：HTTP ${response.statusCode}');

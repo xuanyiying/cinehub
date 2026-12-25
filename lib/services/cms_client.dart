@@ -190,7 +190,10 @@ class CmsClient {
       sourceId: source.id,
       sourceName: source.name,
       title: title,
-      poster: _str(raw['vod_pic'] ?? raw['vod_pic_thumb']),
+      poster: _resolvePosterUrl(
+        _str(raw['vod_pic'] ?? raw['vod_pic_thumb']),
+        source.apiBase,
+      ),
       remarks: _str(raw['vod_remarks']),
       year: _str(raw['vod_year']),
       area: _str(raw['vod_area']),
@@ -238,6 +241,27 @@ class CmsClient {
       result.add(PlaySource(name: name, episodes: episodes));
     }
     return result;
+  }
+
+  /// 补全相对海报地址，并跳过防盗链常见的明文 HTTP 限制。
+  static String? _resolvePosterUrl(String? raw, String apiBase) {
+    if (raw == null || raw.isEmpty) return null;
+    var src = raw.split(RegExp(r'[,|;\s]')).first.trim();
+    if (src.isEmpty) return null;
+    if (src.startsWith('//')) {
+      src = 'https:$src';
+    } else if (!src.startsWith('http://') && !src.startsWith('https://')) {
+      final base = Uri.tryParse(apiBase);
+      final root = base == null
+          ? null
+          : Uri(scheme: base.scheme, host: base.host, port: base.port);
+      if (root == null) return null;
+      src = root.resolve(src).toString();
+    }
+    final uri = Uri.tryParse(src);
+    if (uri == null) return null;
+    if (uri.scheme == 'http') return uri.replace(scheme: 'https').toString();
+    return uri.scheme == 'https' ? src : null;
   }
 
   static String? _str(dynamic value) {

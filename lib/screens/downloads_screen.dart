@@ -359,6 +359,22 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   // ---------- 种子任务操作 ----------
 
+  Future<void> _retryTorrentTask(TorrentTaskInfo task) async {
+    try {
+      await _service.retryTask(task.id);
+      await _reload();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已重新连接种子任务')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('重试失败：${_friendlyError(e)}')),
+      );
+    }
+  }
+
   Future<void> _togglePause(TorrentTaskInfo task) async {
     try {
       if (task.isPaused) {
@@ -672,6 +688,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     required VoidCallback onPlay,
     required VoidCallback onDelete,
     VoidCallback? onPauseToggle,
+    VoidCallback? onRetry,
     bool isPaused = false,
     IconData stateIcon = Icons.video_file_outlined,
   }) {
@@ -783,6 +800,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 label: const Text('播放'),
               ),
               const Spacer(),
+              if (onRetry != null)
+                IconButton(
+                  tooltip: '重新连接',
+                  onPressed: onRetry,
+                  icon: const Icon(
+                    Icons.refresh,
+                    size: 21,
+                    color: Colors.white70,
+                  ),
+                ),
               if (onPauseToggle != null)
                 IconButton(
                   tooltip: isPaused ? '继续' : '暂停',
@@ -887,6 +914,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       onPauseToggle: (pausable || task.isPaused)
           ? () => _togglePause(task)
           : null,
+      onRetry: () => _retryTorrentTask(task),
       isPaused: task.isPaused,
       stateIcon: Icons.movie_outlined,
     );

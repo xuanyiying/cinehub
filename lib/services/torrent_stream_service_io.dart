@@ -404,6 +404,33 @@ Future<void> removeTorrentTask(String id, {bool deleteFiles = false}) async {
   _emitTasks();
 }
 
+Future<void> retryTorrentTask(String id) async {
+  await _ensureInitialized();
+  final task = _tasks.remove(id);
+  if (task == null) return;
+  await task.subscription?.cancel();
+  await task.session.close();
+  try {
+    await _ensureTask(
+      task.source,
+      saveDir: task.saveDir,
+      addedAt: task.addedAt,
+      savedTitle: task.title,
+      persist: false,
+    );
+  } catch (e) {
+    _unrestored[task.source] = {
+      'source': task.source,
+      'saveDir': task.saveDir,
+      'title': task.title,
+      'addedAt': task.addedAt,
+    };
+    await _persistTasks();
+    throw TorrentException('重试失败：$e');
+  }
+  _emitTasks();
+}
+
 Future<TorrentPlaybackHandle> openTorrentTask(String id) async {
   await _ensureInitialized();
   final task = _tasks[id];
@@ -418,7 +445,10 @@ Future<TorrentPlaybackHandle> openTorrentTask(String id) async {
   if (session.metadata == null) {
     await session.waitForMetadata(const Duration(seconds: 45));
   }
-  final meta = session.metadata!;
+  final meta = session.metadata;
+  if (meta == null) {
+    throw const TorrentException('尚未获取到种子信息，请稍后重试');
+  }
   final index = task.fileIndex ?? _pickPrimaryFileIndex(meta);
   task.fileIndex = index;
   session.prioritizeFile(index);
@@ -482,7 +512,9 @@ Future<TorrentPlaybackHandle> resolveTorrent(
         throw TorrentException(snapshot.error!);
       }
       if (DateTime.now().isAfter(deadline)) {
-        throw const TorrentException('获取种子信息超时，请检查种子是否包含可用的 Tracker 或节点');
+        throw const TorrentException(
+          '获取种子信息超时，请检查网络连接或该种子是否仍有做种节点；可在下载管理中点重试',
+        );
       }
       onProgress?.call(_statusOf(snapshot));
       await Future<void>.delayed(const Duration(milliseconds: 400));

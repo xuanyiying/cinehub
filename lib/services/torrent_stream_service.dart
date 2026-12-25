@@ -41,6 +41,8 @@ class TorrentStreamService {
   Future<void> removeTask(String id, {bool deleteFiles = false}) =>
       platform.removeTorrentTask(id, deleteFiles: deleteFiles);
 
+  Future<void> retryTask(String id) => platform.retryTorrentTask(id);
+
   Future<TorrentPlaybackHandle> openTask(String id) =>
       platform.openTorrentTask(id);
 

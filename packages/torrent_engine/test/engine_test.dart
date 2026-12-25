@@ -33,7 +33,7 @@ void main() {
     tracker.peers.add(PeerAddress('127.0.0.1', seeder.port));
 
     final storage = MemoryTorrentStorage();
-    final engine = TorrentEngine(peerIdPrefix: '-TEST01-');
+    final engine = TorrentEngine(peerIdPrefix: '-TEST01-', includeDefaultTrackers: false);
     final session = await engine.openBytes(
       torrentBytes,
       storageBuilder: (_) => storage,
@@ -109,7 +109,7 @@ void main() {
     tracker.peers.add(PeerAddress('127.0.0.1', seeder.port));
 
     final storage = MemoryTorrentStorage();
-    final engine = TorrentEngine(peerIdPrefix: '-TEST02-');
+    final engine = TorrentEngine(peerIdPrefix: '-TEST02-', includeDefaultTrackers: false);
     final session = await engine.openBytes(torrentBytes, storageBuilder: (_) => storage);
     try {
       final url = await session.streamUrl(0);
@@ -152,7 +152,7 @@ void main() {
     tracker.peers.add(PeerAddress('127.0.0.1', seeder.port));
 
     final storage = MemoryTorrentStorage();
-    final engine = TorrentEngine(peerIdPrefix: '-TEST03-');
+    final engine = TorrentEngine(peerIdPrefix: '-TEST03-', includeDefaultTrackers: false);
     final session = await engine.openMagnet(
       MagnetLink.tryParse(magnet)!,
       storageBuilder: (_) => storage,
@@ -194,7 +194,7 @@ void main() {
       await request.response.close();
     });
 
-    final engine = TorrentEngine(peerIdPrefix: '-TEST04-');
+    final engine = TorrentEngine(peerIdPrefix: '-TEST04-', includeDefaultTrackers: false);
     final session1 = await engine.open(file.path, storageBuilder: (_) => MemoryTorrentStorage());
     try {
       await waitUntil(() => session1.snapshot.isComplete, reason: '本地种子完成');
@@ -231,7 +231,7 @@ void main() {
     await seeder.start();
     tracker.peers.add(PeerAddress('127.0.0.1', seeder.port));
 
-    final engine = TorrentEngine(peerIdPrefix: '-TEST05-');
+    final engine = TorrentEngine(peerIdPrefix: '-TEST05-', includeDefaultTrackers: false);
     final storage = MemoryTorrentStorage();
     final session = await engine.openBytes(torrentBytes, storageBuilder: (_) => storage);
     try {
@@ -259,7 +259,7 @@ void main() {
     tracker.peers.add(PeerAddress('127.0.0.1', seeder.port));
 
     final storage = MemoryTorrentStorage();
-    final engine = TorrentEngine(peerIdPrefix: '-TEST06-');
+    final engine = TorrentEngine(peerIdPrefix: '-TEST06-', includeDefaultTrackers: false);
     final session = await engine.openBytes(torrentBytes, storageBuilder: (_) => storage);
     try {
       await waitUntil(() => session.snapshot.peerCount > 0, reason: '已连接节点');
@@ -278,7 +278,7 @@ void main() {
   });
 
   test('invalid source throws TorrentException', () async {
-    final engine = TorrentEngine();
+    final engine = TorrentEngine(includeDefaultTrackers: false);
     await expectLater(engine.open('not-a-torrent'), throwsA(isA<TorrentException>()));
     await expectLater(
       engine.open('magnet:?xt=urn:btih:invalid'),

@@ -44,4 +44,13 @@ class SourceRepository {
     if (source.isHtml) return _dytt.fetchDetail(source, id);
     return _cms.fetchDetail(source, id);
   }
+
+  /// 为站点抓取类片源异步补全列表海报（CMS 片源海报已随列表返回）。
+  Future<Map<String, String>> posters(
+    SourceConfig source,
+    List<VideoItem> items,
+  ) {
+    if (!source.isHtml) return Future.value(const {});
+    return _dytt.fetchPosters(source, items);
+  }
 }

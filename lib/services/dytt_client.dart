@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:html/parser.dart' as html_parser;
@@ -22,6 +23,12 @@ class DyttClient {
   DyttClient({http.Client? client}) : _client = client ?? http.Client();
 
   final http.Client _client;
+
+  /// 列表页不含海报，详情页才有；按片源+条目 id 缓存解析到的海报，避免重复抓取。
+  final Map<String, _PosterCacheEntry> _posterCache = {};
+  static const int _maxPosterCache = 400;
+  static const int _maxPosterLookups = 12;
+  static const Duration _posterTtl = Duration(hours: 12);
 
   static const String _defaultBase = 'https://www.dytt8899.com';
 
@@ -142,6 +149,7 @@ class DyttClient {
         sourceId: source.id,
         sourceName: source.name,
         title: title,
+        poster: _cachedPoster(_baseOf(source), id),
         remarks: dateMatch?.group(1),
       ));
     }
@@ -284,12 +292,16 @@ class DyttClient {
     final zoom = doc.querySelector('#Zoom');
     final info = _parseZoomInfo(zoom);
 
+    final base = _baseOf(source);
+    final poster = _extractPoster(doc, base);
+    if (poster != null) _cachePoster(base, cleanId, poster);
+
     final item = VideoItem(
       id: cleanId,
       sourceId: source.id,
       sourceName: source.name,
       title: title,
-      poster: zoom?.querySelector('img')?.attributes['src'],
+      poster: poster,
       year: info['年代'],
       area: info['产地'],
       typeName: info['类别'],
@@ -433,5 +445,136 @@ class DyttClient {
     }
     return result;
   }
+
+  // ---------- 海报补全 ----------
+
+  /// 电影天堂列表页没有海报缩略图，需从详情页 #Zoom 提取。
+  /// 限制并发与条目数量，避免首页首屏被大量详情页请求拖慢。
+  Future<Map<String, String>> fetchPosters(
+    SourceConfig source,
+    List<VideoItem> items,
+  ) async {
+    final base = _baseOf(source);
+    final result = <String, String>{};
+    final pending = <VideoItem>[];
+    for (final item in items) {
+      if (item.poster != null && item.poster!.isNotEmpty) continue;
+      if (_hasValidCache(base, item.id)) {
+        final cached = _cachedPoster(base, item.id);
+        if (cached != null) result[item.id] = cached;
+        continue;
+      }
+      if (!pending.any((e) => e.id == item.id)) pending.add(item);
+      if (pending.length >= _maxPosterLookups) break;
+    }
+    if (pending.isEmpty) return result;
+
+    final queue = List<VideoItem>.from(pending);
+    final workers = List.generate(
+      math.min(4, queue.length),
+      (_) => () async {
+        while (queue.isNotEmpty) {
+          final item = queue.removeAt(0);
+          final poster = await _fetchPosterById(source, item.id, base);
+          _cachePoster(base, item.id, poster);
+          if (poster != null) result[item.id] = poster;
+        }
+      },
+    );
+    await Future.wait(workers.map((worker) => worker()));
+    return result;
+  }
+
+  Future<String?> _fetchPosterById(
+    SourceConfig source,
+    String id,
+    String base,
+  ) async {
+    try {
+      final response = await _client
+          .get(detailUri(source, id), headers: _headers)
+          .timeout(const Duration(seconds: 6));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      final doc = html_parser.parse(gbk.decode(response.bodyBytes));
+      return _extractPoster(doc, base);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _extractPoster(dynamic doc, String base) {
+    final zoom = doc.querySelector('#Zoom');
+    if (zoom != null) {
+      for (final img in zoom.querySelectorAll('img')) {
+        final src = img.attributes['src'] ?? img.attributes['data-src'];
+        final poster = _resolvePosterUrl(src, base);
+        if (poster != null) return poster;
+      }
+    }
+    for (final selector in const ['#Zoom img', '.pic img', 'img[src*="pic"]']) {
+      final img = doc.querySelector(selector);
+      final poster = _resolvePosterUrl(
+        img?.attributes['src'] ?? img?.attributes['data-src'],
+        base,
+      );
+      if (poster != null) return poster;
+    }
+    return null;
+  }
+
+  static String? _resolvePosterUrl(String? raw, String base) {
+    var src = raw?.trim();
+    if (src == null || src.isEmpty) return null;
+    if (src.startsWith('//')) {
+      src = 'https:$src';
+    } else if (src.startsWith('/')) {
+      src = '$base$src';
+    } else if (!src.startsWith('http://') && !src.startsWith('https://')) {
+      src = '$base/$src';
+    }
+    final uri = Uri.tryParse(src);
+    if (uri == null) return null;
+    // Android 9+ 默认禁止明文 HTTP 图片，优先升级 HTTPS。
+    if (uri.scheme == 'http') return uri.replace(scheme: 'https').toString();
+    if (uri.scheme != 'https') return null;
+    return src;
+  }
+
+  static String _cacheKey(String base, String id) => '$base|$id';
+
+  bool _hasValidCache(String base, String id) {
+    final entry = _posterCache[_cacheKey(base, id)];
+    if (entry == null) return false;
+    final ttl = entry.url == null
+        ? const Duration(minutes: 10)
+        : _posterTtl;
+    if (DateTime.now().difference(entry.fetchedAt) > ttl) {
+      _posterCache.remove(_cacheKey(base, id));
+      return false;
+    }
+    return true;
+  }
+
+  String? _cachedPoster(String base, String id) {
+    if (!_hasValidCache(base, id)) return null;
+    return _posterCache[_cacheKey(base, id)]?.url;
+  }
+
+  void _cachePoster(String base, String id, String? url) {
+    final key = _cacheKey(base, id);
+    if (_posterCache.length >= _maxPosterCache && !_posterCache.containsKey(key)) {
+      _posterCache.remove(_posterCache.keys.first);
+    }
+    _posterCache[key] = _PosterCacheEntry(url, DateTime.now());
+  }
+}
+
+class _PosterCacheEntry {
+  const _PosterCacheEntry(this.url, this.fetchedAt);
+
+  final String? url;
+  final DateTime fetchedAt;
 }
 

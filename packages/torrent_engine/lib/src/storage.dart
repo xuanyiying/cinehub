@@ -78,7 +78,10 @@ class FileTorrentStorage implements TorrentStorage {
       final path = [root, ...segments].join(separator);
       final diskFile = File(path);
       await diskFile.parent.create(recursive: true);
-      final handle = await diskFile.open(mode: FileMode.append);
+      // 必须支持随机写入：append 模式会忽略 setPosition，导致乱序下载的分片写错位置。
+      final handle = await diskFile.open(mode: FileMode.write);
+      // 预分配稀疏文件长度，保证跨文件偏移读取与断点续传一致。
+      await handle.truncate(file.length);
       _handles.add(handle);
     }
     _files = metadata.files;

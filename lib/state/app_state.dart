@@ -153,6 +153,12 @@ class AppState extends ChangeNotifier {
   Future<VideoDetail> loadDetail(SourceConfig source, String id) =>
       _repository.detail(source, id);
 
+  Future<Map<String, String>> loadPosters(
+    SourceConfig source,
+    List<VideoItem> items,
+  ) =>
+      _repository.posters(source, items);
+
   Future<SearchResult> search(String keyword) async {
     final kw = keyword.trim();
     final sources = enabledSources;
